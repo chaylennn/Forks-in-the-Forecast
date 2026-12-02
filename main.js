@@ -77,14 +77,28 @@ function makeSvg(sel, height, margin) {
   return { g, w: W - margin.left - margin.right, h: height - margin.top - margin.bottom };
 }
 
+// one-line descriptions for the fork chart's info window
+const scenarioBlurbs = {
+  historical: "What the models simulate for the past, from 1850 to 2014.",
+  ssp126: "The world shifts quickly to clean energy. Emissions reach net zero in the second half of the century.",
+  ssp245: "Roughly today's trends. Emissions stay near current levels until mid-century, then slowly fall.",
+  ssp370: "Countries cooperate less and focus on their own security. Emissions roughly double by 2100.",
+  ssp585: "Fast growth powered by fossil fuels. Emissions roughly double by 2050 and stay high."
+};
+
 // ---------- load data once, then build every chart ----------
-d3.csv("data/climate_paths.csv", d3.autoType).then(raw => {
+Promise.all([
+  d3.csv("data/climate_paths.csv", d3.autoType),
+  d3.json("data/regions.geojson"),
+  d3.json("data/land.geojson")
+]).then(([raw, regionGeo, land]) => {
   const data = raw.filter(d => d.year <= 2100);
   const byKey = d3.group(data, d => d.region, d => d.scenario);
   const rowsFor = (r, s) => (byKey.get(r) && byKey.get(r).get(s)) || [];
   const late = (r, s) => d3.mean(rowsFor(r, s).filter(d => d.year >= 2081), d => d.median);
-  const crossing = (r, s, t) => {
-    const hit = [...rowsFor(r, "historical"), ...rowsFor(r, s)].find(d => d.median >= t);
+  // first year a series reaches t; field picks the median, or the low/high edge of the model range
+  const crossing = (r, s, t, field = "median") => {
+    const hit = [...rowsFor(r, "historical"), ...rowsFor(r, s)].find(d => d[field] >= t);
     return hit ? hit.year : null;
   };
 
@@ -117,10 +131,20 @@ d3.csv("data/climate_paths.csv", d3.autoType).then(raw => {
   quick.selectAll("button").data(picks).join("button").attr("class", "pick").text(d => d.label)
     .on("click", (e, d) => setRegion(d.region));
 
+  const map = buildMap(regionGeo, land, rowsFor, r => setRegion(r));
   const stripes = buildStripes(rowsFor);
-  const fork = buildFork(rowsFor, late);
+  const fork = buildFork(rowsFor, late, crossing);
   const threshold = buildThreshold(crossing);
-  const cost = buildCost(gaps, late);
+  const cost = buildCost(regions, late);
+
+  // second region to overlay on the fork chart
+  const cmpSel = d3.select("#compare-select");
+  cmpSel.append("option").attr("value", "").text("None");
+  cmpSel.selectAll("optgroup").data(groups.filter(g => g[1].length)).join("optgroup")
+    .attr("label", d => d[0])
+    .selectAll("option").data(d => [...d[1]].sort((a, b) => pretty(a).localeCompare(pretty(b))))
+    .join("option").attr("value", d => d).text(pretty);
+  cmpSel.on("change", e => fork.setCompare(e.target.value));
 
   d3.select("#threshold").on("input", e => {
     state.threshold = +e.target.value;
@@ -132,7 +156,7 @@ d3.csv("data/climate_paths.csv", d3.autoType).then(raw => {
     state.region = r;
     select.property("value", r);
     d3.selectAll(".region-name").text(pretty(r));
-    stripes.update(); fork.update(); threshold.update(); cost.update();
+    map.update(); stripes.update(); fork.update(); threshold.update(); cost.update();
 
     const lo = late(r, "ssp126"), hi = late(r, "ssp585");
     const rank = gaps.findIndex(d => d.region === r) + 1;
@@ -146,7 +170,7 @@ d3.csv("data/climate_paths.csv", d3.autoType).then(raw => {
   setRegion(state.region);
 
   // scroll effects: fade each section in and play its chart animation once
-  const charts = { stripes, fork, threshold, cost };
+  const charts = { map, stripes, fork, threshold, cost };
   const steps = document.querySelectorAll(".step");
   if (!("IntersectionObserver" in window) || reduceMotion) {
     steps.forEach(el => el.classList.add("in"));
@@ -166,6 +190,122 @@ d3.csv("data/climate_paths.csv", d3.autoType).then(raw => {
 });
 
 const ordinal = n => n + (["th", "st", "nd", "rd"][(n % 100 - 20) % 10] || ["th", "st", "nd", "rd"][n % 100] || "th");
+
+// ---------- 0. map / globe of the regions ----------
+function buildMap(regionGeo, land, rowsFor, onPick) {
+  const H = 440;
+  const svg = d3.select("#map").append("svg").attr("viewBox", [0, 0, W, H]);
+  const mapState = { view: "flat", scenario: "ssp585", year: 2100 };
+
+  // shared color scale: fixed across scenarios and years so colors are comparable
+  const maxWarm = d3.max(regionGeo.features, f => d3.max(rowsFor(f.properties.region, "ssp585"), d => d.median));
+  const color = d3.scaleSequential(d3.interpolateYlOrRd).domain([0, Math.ceil(maxWarm)]);
+  const valueFor = r => {
+    const row = rowsFor(r, mapState.scenario).find(d => d.year === mapState.year);
+    return row ? row.median : null;
+  };
+
+  const flat = d3.geoNaturalEarth1().fitExtent([[10, 10], [W - 10, H - 50]], { type: "Sphere" });
+  const globe = d3.geoOrthographic().fitExtent([[W / 2 - 190, 10], [W / 2 + 190, H - 50]], { type: "Sphere" })
+    .clipAngle(90).rotate([100, -30]);
+  let projection = flat;
+  const path = d3.geoPath(projection);
+  const graticule = d3.geoGraticule10();
+
+  const defs = svg.append("defs");
+  const landClip = defs.append("clipPath").attr("id", "land-clip").append("path");
+  const sphere = svg.append("path").attr("fill", "#eef4f8").attr("stroke", "#c9d6df");
+  const grid = svg.append("path").attr("fill", "none").attr("stroke", "#dfe7ec").attr("stroke-width", 0.6);
+  const landPath = svg.append("path").attr("fill", "#e6e6e6");
+  // regions are drawn only where there is land, so the blocky IPCC boxes don't color the ocean
+  const regionG = svg.append("g").attr("clip-path", "url(#land-clip)");
+  const outline = svg.append("path").attr("fill", "none").attr("stroke", "#111").attr("stroke-width", 2.2)
+    .style("pointer-events", "none");
+
+  const shapes = regionG.selectAll("path").data(regionGeo.features).join("path")
+    .attr("stroke", "#fff").attr("stroke-width", 0.6).style("cursor", "pointer")
+    .on("mousemove", (e, f) => {
+      const v = valueFor(f.properties.region);
+      showTip(e, `<strong>${pretty(f.properties.region)}</strong><br>${names[mapState.scenario]}, ${mapState.year}: ` +
+        (v == null ? "n/a" : `${fmt(v)}°C`) + `<br><span style="color:#888">Click to explore this region</span>`);
+    })
+    .on("mouseleave", hideTip)
+    .on("click", (e, f) => onPick(f.properties.region));
+
+  // color legend
+  const lg = svg.append("g").attr("transform", `translate(${W / 2 - 150},${H - 30})`);
+  const grad = defs.append("linearGradient").attr("id", "map-grad");
+  d3.range(0, 1.01, 0.1).forEach(t => grad.append("stop").attr("offset", t).attr("stop-color", color(t * color.domain()[1])));
+  lg.append("rect").attr("width", 300).attr("height", 10).attr("rx", 2).attr("fill", "url(#map-grad)");
+  lg.append("g").attr("transform", "translate(0,10)")
+    .call(d3.axisBottom(d3.scaleLinear().domain(color.domain()).range([0, 300])).ticks(6).tickFormat(d => `+${d}°C`).tickSize(3))
+    .call(a => a.select(".domain").remove()).selectAll("text").attr("font-size", 10);
+
+  function redraw() {
+    path.projection(projection);
+    sphere.attr("d", path({ type: "Sphere" }));
+    grid.attr("d", path(graticule));
+    landPath.attr("d", path(land));
+    landClip.attr("d", path(land));
+    shapes.attr("d", path);
+    const sel = regionGeo.features.find(f => f.properties.region === state.region);
+    outline.attr("d", sel ? path(sel) : null);
+  }
+  function recolor(animate) {
+    (animate ? shapes.transition().duration(400) : shapes)
+      .attr("fill", f => { const v = valueFor(f.properties.region); return v == null ? "#ccc" : color(v); });
+    d3.select("#map-note").html(`Showing <strong>${names[mapState.scenario]}</strong> in <strong>${mapState.year}</strong>. ` +
+      `Click any region to explore it below.`);
+  }
+
+  // spin the globe so the chosen region faces the reader
+  function centerOn(region, animate) {
+    if (mapState.view !== "globe") return;
+    const f = regionGeo.features.find(d => d.properties.region === region);
+    if (!f) return;
+    const [lon, lat] = d3.geoCentroid(f);
+    const target = [-lon, -Math.max(-60, Math.min(60, lat))];
+    if (!animate) { globe.rotate(target); redraw(); return; }
+    const interp = d3.interpolate(globe.rotate(), target);
+    svg.transition("spin").duration(900).tween("rotate", () => t => { globe.rotate(interp(t)); redraw(); });
+  }
+
+  // drag to spin the globe
+  svg.call(d3.drag().filter(() => mapState.view === "globe").on("drag", e => {
+    const [lambda, phi] = globe.rotate();
+    globe.rotate([lambda + e.dx * 0.4, Math.max(-80, Math.min(80, phi - e.dy * 0.4))]);
+    redraw();
+  }));
+
+  // controls: view, scenario, year
+  d3.select("#map-view").selectAll("button").data([["flat", "Flat map"], ["globe", "Globe"]]).join("button")
+    .attr("class", d => "seg" + (d[0] === mapState.view ? " on" : "")).text(d => d[1])
+    .on("click", (e, d) => {
+      mapState.view = d[0];
+      projection = d[0] === "flat" ? flat : globe;
+      d3.selectAll("#map-view .seg").classed("on", b => b[0] === mapState.view);
+      svg.style("cursor", d[0] === "globe" ? "grab" : null);
+      d3.select("#map-hint").text(d[0] === "globe" ? "Drag to spin the globe." : "");
+      redraw(); centerOn(state.region, false);
+    });
+  d3.select("#map-scenarios").selectAll("button").data(futures).join("button")
+    .attr("class", d => "toggle" + (d === mapState.scenario ? " on" : "")).style("--c", d => colors[d]).text(d => shortNames[d])
+    .on("click", (e, d) => {
+      mapState.scenario = d;
+      d3.selectAll("#map-scenarios .toggle").classed("on", k => k === d);
+      recolor(true);
+    });
+  d3.select("#map-year").on("input", e => {
+    mapState.year = +e.target.value;
+    d3.select("#map-year-value").text(mapState.year);
+    recolor(false);
+  });
+
+  function update() { redraw(); recolor(false); centerOn(state.region, true); }
+  function reveal() {}
+  redraw(); recolor(false);
+  return { update, reveal };
+}
 
 // ---------- 1. warming stripes (historical) ----------
 function buildStripes(rowsFor) {
@@ -200,180 +340,389 @@ function buildStripes(rowsFor) {
 }
 
 // ---------- 2. the fork: lines + model-range bands ----------
-function buildFork(rowsFor, late) {
+// dash patterns so the paths can be told apart without relying on color
+const dashes = { historical: null, ssp126: "9 4", ssp245: "4 4", ssp370: "1.5 3", ssp585: null };
+
+function buildFork(rowsFor, late, crossing) {
   const margin = { top: 20, right: 80, bottom: 36, left: 52 };
   const { g, w, h } = makeSvg("#fork", 440, margin);
-  const x = d3.scaleLinear().domain([1850, 2100]).range([0, w]);
+  const fullDomain = [1850, 2100];
+  const x = d3.scaleLinear().domain(fullDomain).range([0, w]);
   const y = d3.scaleLinear().range([h, 0]);
-  g.append("g").attr("transform", `translate(0,${h})`).call(d3.axisBottom(x).tickFormat(d3.format("d")));
+  const xAxis = g.append("g").attr("transform", `translate(0,${h})`);
   const yAxis = g.append("g");
   g.append("text").attr("x", -h / 2).attr("y", -38).attr("transform", "rotate(-90)")
     .attr("text-anchor", "middle").attr("font-size", 13).text("Warming vs 1850-1900 (°C)");
-  g.append("line").attr("x1", x(2015)).attr("x2", x(2015)).attr("y1", 0).attr("y2", h)
-    .attr("stroke", "#999").attr("stroke-dasharray", "4 4");
-  g.append("text").attr("x", x(2015) + 5).attr("y", 12).attr("font-size", 12).attr("fill", "#666").text("Paths split");
-  const ref = g.append("g"), plot = g.append("g");
+  const ref = g.append("g");
 
-  // clip used to "draw" the chart left to right on first view
+  // data is clipped to the plot area (also used to "draw" the chart on first view)
   const clipRect = d3.select(g.node().ownerSVGElement).append("defs").append("clipPath").attr("id", "fork-clip")
-    .append("rect").attr("x", -2).attr("y", -20).attr("height", h + 40).attr("width", revealed.fork ? w + 90 : 0);
-  plot.attr("clip-path", "url(#fork-clip)");
+    .append("rect").attr("x", 0).attr("y", -20).attr("height", h + 40).attr("width", revealed.fork ? w : 0);
+  const plot = g.append("g").attr("clip-path", "url(#fork-clip)");
+  const split = plot.append("g");
+  split.append("line").attr("y1", 0).attr("y2", h).attr("stroke", "#999").attr("stroke-dasharray", "4 4");
+  split.append("text").attr("x", 5).attr("y", 12).attr("font-size", 12).attr("fill", "#666").text("Paths split");
+  const dataG = plot.append("g");
+  const cmpG = plot.append("g");                 // second region (compare)
+  const crossG = plot.append("g");               // +2°C crossing markers
+  const bracketG = g.append("g").attr("opacity", revealed.fork ? 1 : 0);   // low vs very high gap
+  const labelG = g.append("g").attr("opacity", revealed.fork ? 1 : 0);
 
   const area = d3.area().x(d => x(d.year)).y0(d => y(d.low)).y1(d => y(d.high));
   const line = d3.line().x(d => x(d.year)).y(d => y(d.median));
-  let current = [];
+  let current = [], series = [], focus = null, compare = null, cmpSeries = [];
 
   d3.select("#scenario-toggles").selectAll("button").data(futures).join("button")
     .attr("class", "toggle on").style("--c", d => colors[d]).text(d => names[d])
     .on("click", (e, d) => {
       state.active.has(d) ? state.active.delete(d) : state.active.add(d);
       d3.select(e.currentTarget).classed("on", state.active.has(d));
+      if (!state.active.has(focus)) focus = null;
       update();
     });
 
-  // hover layer
+  // ---- hover marks + brush (drag to zoom, click to focus a path) ----
   const hoverLine = g.append("line").attr("y1", 0).attr("y2", h).attr("stroke", "#333")
     .style("pointer-events", "none").style("display", "none");
-  g.append("rect").attr("width", w).attr("height", h).attr("fill", "transparent").style("cursor", "crosshair")
-    .on("mousemove", e => {
-      const year = Math.round(x.invert(d3.pointer(e)[0]));
-      const rows = current.filter(d => d.year === year);
-      if (!rows.length) return;
-      hoverLine.style("display", null).attr("x1", x(year)).attr("x2", x(year));
-      marks.style("display", null);
-      marks.selectAll("circle").data(rows, d => d.scenario).join("circle")
-        .attr("cx", x(year)).attr("cy", d => y(d.median)).attr("r", 5)
-        .attr("fill", d => colors[d.scenario]).attr("stroke", "#fff").attr("stroke-width", 2);
-      showTip(e, `<strong>${year}</strong><br>` + rows.sort((a, b) => b.median - a.median)
-        .map(d => `<span class="dot" style="background:${colors[d.scenario]}"></span>${names[d.scenario]}: ` +
-          `${fmt(d.median)}°C <span style="color:#888">(${fmt(d.low)} to ${fmt(d.high)})</span>`).join("<br>"));
-    })
-    .on("mouseleave", () => { hoverLine.style("display", "none"); marks.style("display", "none"); hideTip(); });
   const marks = g.append("g").style("pointer-events", "none");
+  const brush = d3.brushX().extent([[0, 0], [w, h]]).on("end", brushed);
+  const brushG = g.append("g").attr("class", "brush").call(brush);
+  brushG.selectAll(".overlay").style("cursor", "crosshair");
+  brushG.on("mousemove", hover).on("mouseleave", () => {
+    hoverLine.style("display", "none"); marks.style("display", "none"); hideTip();
+  }).on("dblclick", resetZoom);
+
+  function hover(e) {
+    const [mx] = d3.pointer(e, g.node());
+    const year = Math.round(x.invert(mx));
+    const rows = current.filter(d => d.year === year);
+    if (!rows.length) return;
+    hoverLine.style("display", null).attr("x1", x(year)).attr("x2", x(year));
+    marks.style("display", null);
+    marks.selectAll("circle").data(rows, d => d.scenario).join("circle")
+      .attr("cx", x(year)).attr("cy", d => y(d.median)).attr("r", 5)
+      .attr("fill", d => colors[d.scenario]).attr("stroke", "#fff").attr("stroke-width", 2)
+      .attr("opacity", d => !focus || d.scenario === focus ? 1 : 0.25);
+    const fmtRows = rs => [...rs].sort((a, b) => b.median - a.median)
+      .map(d => `<span class="dot" style="background:${colors[d.scenario]}"></span>${names[d.scenario]}: ` +
+        `${fmt(d.median)}°C <span style="color:#888">(${fmt(d.low)} to ${fmt(d.high)})</span>`).join("<br>");
+    const cmpRows = cmpSeries.flatMap(s => s[1]).filter(d => d.year === year);
+    showTip(e, `<strong>${year} · ${pretty(state.region)}</strong><br>` + fmtRows(rows) +
+      (compare && cmpRows.length ? `<br><strong>${pretty(compare)}</strong><br>` + fmtRows(cmpRows) : "") +
+      `<br><span style="color:#888">Click a path for details · drag to zoom</span>`);
+  }
+
+  function brushed(e) {
+    if (!e.sourceEvent) return;               // ignore the programmatic clear below
+    if (e.selection) {                        // drag: zoom into those years
+      const [y0, y1] = e.selection.map(x.invert).map(Math.round);
+      brushG.call(brush.move, null);
+      if (y1 - y0 < 5) return;
+      x.domain([y0, y1]);
+      d3.select("#fork-reset").style("display", null);
+      draw(true);
+      return;
+    }
+    // click: focus the path nearest to the cursor at that year (or clear focus)
+    const [mx, my] = d3.pointer(e.sourceEvent, g.node());
+    const year = Math.round(x.invert(mx));
+    const rows = current.filter(d => d.year === year);
+    const near = d3.least(rows, d => Math.abs(y(d.median) - my));
+    const hit = near && Math.abs(y(near.median) - my) < 28 ? near.scenario : null;
+    focus = hit && hit !== focus ? hit : null;
+    styleFocus(); detail();
+  }
+
+  function resetZoom() {
+    x.domain(fullDomain);
+    d3.select("#fork-reset").style("display", "none");
+    draw(true);
+  }
+  d3.select("#fork-reset").on("click", resetZoom);
+
+  function styleFocus() {
+    const op = k => !focus || k === focus ? 1 : 0.15;
+    const many = series.length > 3;
+    dataG.selectAll(".band").attr("opacity", d => focus ? (d[0] === focus ? 0.22 : 0) : (many ? 0.08 : 0.13));
+    dataG.selectAll(".path").attr("opacity", d => op(d[0])).attr("stroke-width", d => d[0] === focus ? 3.5 : 2);
+    labelG.selectAll(".label").attr("opacity", d => op(d.k));
+  }
+
+  // info window for the focused path
+  function detail() {
+    const box = d3.select("#fork-detail");
+    if (!focus) { box.style("display", "none"); return; }
+    const r = state.region, rows = rowsFor(r, focus);
+    const at = yr => rows.find(d => d.year === yr);
+    let body;
+    if (focus === "historical") {
+      const last = at(2014);
+      body = `<p>${scenarioBlurbs.historical}</p>
+        <p>By 2014: <strong>${fmt(last.median)}°C</strong> <span class="muted">(models: ${fmt(last.low)} to ${fmt(last.high)})</span></p>`;
+    } else {
+      const m = at(2050), c2 = crossing(r, focus, 2);
+      body = `<p>${scenarioBlurbs[focus]}</p>
+        <ul>
+          <li>By 2050: <strong>${fmt(m.median)}°C</strong> <span class="muted">(models: ${fmt(m.low)} to ${fmt(m.high)})</span></li>
+          <li>2081-2100 average: <strong>${fmt(late(r, focus))}°C</strong></li>
+          <li>Passes +2°C: <strong>${c2 == null ? "not by 2100" : c2 < 2015 ? `already by ${c2}` : `around ${c2}`}</strong></li>
+        </ul>`;
+    }
+    box.style("display", null).style("--c", colors[focus]).html(
+      `<button class="close" aria-label="Close">×</button>
+       <h4 style="color:${textColors[focus]}">${names[focus]} · ${pretty(r)}</h4>${body}`);
+    box.select(".close").on("click", () => { focus = null; styleFocus(); detail(); });
+  }
+
+  function draw(animate) {
+    const t = d => animate ? d.transition().duration(500) : d;
+    t(xAxis).call(d3.axisBottom(x).tickFormat(d3.format("d")));
+    const [d0, d1] = x.domain();
+    split.attr("display", d0 < 2015 && 2015 < d1 ? null : "none");
+    t(split).attr("transform", `translate(${x(2015)},0)`);
+
+    // fit the y-axis to what is visible in the current year range
+    const vis = current.concat(cmpSeries.flatMap(s => s[1])).filter(d => d.year >= d0 && d.year <= d1);
+    y.domain([Math.min(0, d3.min(vis, d => d.low)), d3.max(vis, d => d.high)]).nice();
+    t(yAxis).call(d3.axisLeft(y));
+
+    dataG.selectAll(".band").data(series, d => d[0]).join("path").attr("class", "band")
+      .attr("fill", d => colors[d[0]]).call(s => t(s).attr("d", d => area(d[1])));
+    dataG.selectAll(".path").data(series, d => d[0]).join("path").attr("class", "path")
+      .attr("fill", "none").attr("stroke", d => colors[d[0]]).attr("stroke-dasharray", d => dashes[d[0]])
+      .call(s => t(s).attr("d", d => line(d[1])));
+    // compare region: thinner, lighter lines in the same styles
+    cmpG.selectAll(".cmp").data(cmpSeries, d => d[0]).join("path").attr("class", "cmp")
+      .attr("fill", "none").attr("stroke", d => colors[d[0]]).attr("stroke-width", 1.4).attr("opacity", 0.5)
+      .attr("stroke-dasharray", d => dashes[d[0]]).call(s => t(s).attr("d", d => line(d[1])));
+
+    const show2 = y.domain()[1] > 2 && y.domain()[0] < 2;
+    ref.selectAll("line").data(show2 ? [2] : []).join("line").attr("x1", 0).attr("x2", w)
+      .attr("stroke", "#333").attr("stroke-dasharray", "2 4").attr("opacity", 0.6)
+      .call(s => t(s).attr("y1", y(2)).attr("y2", y(2)));
+    ref.selectAll("text").data(show2 ? [2] : []).join("text").attr("x", 4).attr("font-size", 11)
+      .text("+2°C regional warming").call(s => t(s).attr("y", y(2) - 4));
+
+    // mark where each visible path first reaches +2°C
+    const marks2 = !show2 ? [] : series.filter(s => s[0] !== "historical").map(([k]) => ({ k, yr: crossing(state.region, k, 2) }))
+      .filter(d => d.yr != null && d.yr >= 2015 && d.yr >= d0 && d.yr <= d1).sort((a, b) => a.yr - b.yr);
+    const already = show2 ? crossing(state.region, "ssp585", 2) : null;
+    if (already != null && already < 2015 && already >= d0) marks2.unshift({ k: "historical", yr: already });
+    // stack the year labels under the +2°C line so close years don't collide
+    marks2.forEach((d, i) => { d.dy = 16 + i * 12; });
+    const cm = crossG.selectAll("g.cross").data(marks2, d => d.k).join(enter => {
+      const e = enter.append("g").attr("class", "cross");
+      e.append("circle").attr("r", 4.5).attr("stroke", "#fff").attr("stroke-width", 1.5);
+      e.append("text").attr("text-anchor", "middle").attr("font-size", 10.5).attr("font-weight", 600)
+        .attr("paint-order", "stroke").attr("stroke", "#fff").attr("stroke-width", 3);
+      return e;
+    });
+    cm.select("circle").attr("fill", d => colors[d.k]);
+    cm.select("text").attr("fill", d => textColors[d.k]).attr("y", d => d.dy).text(d => d.yr);
+    t(cm).attr("transform", d => `translate(${x(d.yr)},${y(2)})`);
+
+    // bracket: the end-of-century gap between the low and very high paths
+    const hasBoth = state.active.has("ssp126") && state.active.has("ssp585") && d1 >= 2100;
+    const bLo = late(state.region, "ssp126"), bHi = late(state.region, "ssp585");
+    const bx = w + 3;
+    const br = bracketG.selectAll("g.bracket").data(hasBoth ? [1] : []).join(enter => {
+      const e = enter.append("g").attr("class", "bracket");
+      e.append("path").attr("fill", "none").attr("stroke", "#333").attr("stroke-width", 1.2);
+      e.append("text").attr("font-size", 11).attr("font-weight", 700).attr("text-anchor", "end")
+        .attr("paint-order", "stroke").attr("stroke", "#fff").attr("stroke-width", 4);
+      return e;
+    });
+    t(br.select("path")).attr("d", `M${bx},${y(bLo)} h4 V${y(bHi)} h-4`);
+    t(br.select("text")).attr("x", x(2080) - 6).attr("y", (y(bLo) + y(bHi)) / 2 + 4)
+      .text(`${(bHi - bLo).toFixed(1)}°C gap by 2081-2100`);
+
+    // end labels at the right edge of the visible range, nudged apart
+    const endYear = Math.round(d1);
+    const labels = series.filter(s => s[0] !== "historical")
+      .map(([k, rows]) => ({ k, row: rows.find(d => d.year === endYear) }))
+      .filter(d => d.row).map(d => ({ k: d.k, y: y(d.row.median) })).sort((a, b) => a.y - b.y);
+    for (let i = 1; i < labels.length; i++) labels[i].y = Math.max(labels[i].y, labels[i - 1].y + 14);
+    labelG.selectAll(".label").data(labels, d => d.k).join("text").attr("class", "label")
+      .attr("x", w + 12).attr("font-size", 12).attr("font-weight", 600).attr("dominant-baseline", "middle")
+      .attr("fill", d => textColors[d.k]).text(d => shortNames[d.k]).call(s => t(s).attr("y", d => d.y));
+    styleFocus();
+    zoomNote();
+  }
+
+  // when zoomed in, say how much each path warms across the chosen years
+  function zoomNote() {
+    const box = d3.select("#fork-zoom-note");
+    const [d0, d1] = x.domain().map(Math.round);
+    if (d0 === fullDomain[0] && d1 === fullDomain[1]) { box.style("display", "none"); return; }
+    const val = (k, yr) => {
+      const s = yr <= 2014 ? rowsFor(state.region, "historical") : rowsFor(state.region, k);
+      const r = s.find(d => d.year === yr); return r ? r.median : null;
+    };
+    const parts = futures.filter(k => state.active.has(k)).map(k => {
+      const a = val(k, d0), b = val(k, d1);
+      return a == null || b == null ? null : `<span style="color:${textColors[k]};font-weight:600">${shortNames[k]}</span> ${fmt(b - a)}°C`;
+    }).filter(Boolean);
+    box.style("display", null).html(`<strong>${d0} to ${d1}:</strong> warming changes by ` + parts.join(" · ") +
+      ` <span class="muted">(double-click the chart or press Reset zoom to go back)</span>`);
+  }
+
+  function setCompare(r) {
+    compare = r || null;
+    update();
+  }
 
   function update() {
     const keys = ["historical", ...futures].filter(k => state.active.has(k));
-    const series = keys.map(k => [k, rowsFor(state.region, k)]);
+    series = keys.map(k => [k, rowsFor(state.region, k)]);
+    cmpSeries = compare && compare !== state.region ? keys.map(k => [k, rowsFor(compare, k)]) : [];
     current = series.flatMap(s => s[1]);
-    y.domain([Math.min(0, d3.min(current, d => d.low)), d3.max(current, d => d.high)]).nice();
-    yAxis.transition().duration(500).call(d3.axisLeft(y));
-
-    plot.selectAll(".band").data(series, d => d[0]).join("path").attr("class", "band")
-      .attr("fill", d => colors[d[0]]).attr("opacity", 0.12)
-      .transition().duration(500).attr("d", d => area(d[1]));
-    plot.selectAll(".path").data(series, d => d[0]).join("path").attr("class", "path")
-      .attr("fill", "none").attr("stroke", d => colors[d[0]]).attr("stroke-width", 2)
-      .transition().duration(500).attr("d", d => line(d[1]));
-
-    const show2 = y.domain()[1] > 2;
-    ref.selectAll("line").data(show2 ? [2] : []).join("line").attr("x1", 0).attr("x2", w)
-      .attr("stroke", "#333").attr("stroke-dasharray", "2 4").attr("opacity", 0.6)
-      .transition().duration(500).attr("y1", y(2)).attr("y2", y(2));
-    ref.selectAll("text").data(show2 ? [2] : []).join("text").attr("x", 4).attr("font-size", 11).text("+2°C")
-      .transition().duration(500).attr("y", y(2) - 4);
-
-    // end labels, nudged apart
-    const labels = series.filter(s => s[0] !== "historical")
-      .map(([k, rows]) => ({ k, y: y(rows[rows.length - 1].median) })).sort((a, b) => a.y - b.y);
-    for (let i = 1; i < labels.length; i++) labels[i].y = Math.max(labels[i].y, labels[i - 1].y + 14);
-    plot.selectAll(".label").data(labels, d => d.k).join("text").attr("class", "label")
-      .attr("x", w + 6).attr("font-size", 12).attr("font-weight", 600).attr("dominant-baseline", "middle")
-      .attr("fill", d => textColors[d.k]).text(d => shortNames[d.k])
-      .transition().duration(500).attr("y", d => d.y);
-
+    draw(true);
+    detail();
     const lo = late(state.region, "ssp126"), hi = late(state.region, "ssp585");
     d3.select("#fork-note").html(
       `By the end of the century (2081-2100 average), ${pretty(state.region)} is about <strong>${fmt(lo)}°C</strong> ` +
-      `warmer on the low path and <strong>${fmt(hi)}°C</strong> warmer on the very high path. Same past, very different futures.`);
+      `warmer on the low path and <strong>${fmt(hi)}°C</strong> warmer on the very high path. Same past, very different futures.` +
+      (cmpSeries.length ? ` For comparison, ${pretty(compare)} (thin lines) is about <strong>${fmt(late(compare, "ssp126"))}°C</strong> ` +
+        `and <strong>${fmt(late(compare, "ssp585"))}°C</strong>.` : ""));
   }
   // draw the shared past first, pause at the fork, then let the four paths branch out
   function reveal(animate) {
     revealed.fork = true;
-    if (!animate) { clipRect.attr("width", w + 90); return; }
+    if (!animate) { clipRect.attr("width", w); labelG.attr("opacity", 1); bracketG.attr("opacity", 1); return; }
     clipRect.attr("width", 0)
       .transition().duration(1400).ease(d3.easeCubicOut).attr("width", x(2015))
-      .transition().delay(300).duration(2200).ease(d3.easeCubicInOut).attr("width", w + 90);
+      .transition().delay(300).duration(2200).ease(d3.easeCubicInOut).attr("width", w)
+      .on("end", () => { labelG.transition().duration(400).attr("opacity", 1); bracketG.transition().duration(400).attr("opacity", 1); });
   }
-  return { update, reveal };
+  return { update, reveal, setCompare };
 }
 
-// ---------- 3. threshold timeline ----------
+// ---------- 3. threshold timeline: median year + range across models ----------
 function buildThreshold(crossing) {
-  const margin = { top: 16, right: 30, bottom: 36, left: 150 };
-  const { g, w, h } = makeSvg("#threshold-chart", 220, margin);
+  const margin = { top: 22, right: 30, bottom: 36, left: 150 };
+  const { g, w, h } = makeSvg("#threshold-chart", 240, margin);
   const plotW = w - 90;
   const x = d3.scaleLinear().domain([1950, 2100]).range([0, plotW]);
   const y = d3.scaleBand().domain(futures).range([0, h]).padding(0.3);
   const neverX = w - 40;
+  const cy = k => y(k) + y.bandwidth() / 2;
 
   g.append("g").attr("transform", `translate(0,${h})`).call(d3.axisBottom(x).tickFormat(d3.format("d")));
   g.append("g").call(d3.axisLeft(y).tickFormat(k => names[k]).tickSize(0))
     .call(a => a.select(".domain").remove()).selectAll("text").attr("font-size", 12)
     .attr("fill", k => textColors[k]).attr("font-weight", 600);
   g.selectAll(".row").data(futures).join("line").attr("class", "row")
-    .attr("x1", 0).attr("x2", w).attr("y1", k => y(k) + y.bandwidth() / 2).attr("y2", k => y(k) + y.bandwidth() / 2)
-    .attr("stroke", "#eee");
+    .attr("x1", 0).attr("x2", w).attr("y1", cy).attr("y2", cy).attr("stroke", "#eee");
   g.append("line").attr("x1", x(2015)).attr("x2", x(2015)).attr("y1", 0).attr("y2", h)
     .attr("stroke", "#999").attr("stroke-dasharray", "4 4");
   g.append("line").attr("x1", plotW + 30).attr("x2", plotW + 30).attr("y1", 0).attr("y2", h).attr("stroke", "#ddd");
   g.append("text").attr("x", neverX).attr("y", h + 24).attr("text-anchor", "middle")
     .attr("font-size", 11).attr("fill", "#666").text("not by 2100");
-  const dots = g.append("g");
+
+  // small legend: dot = median of 7 models, bar = range across models
+  const lg = g.append("g").attr("transform", `translate(0,-12)`);
+  lg.append("line").attr("x1", 0).attr("x2", 26).attr("stroke", "#888").attr("stroke-width", 8)
+    .attr("stroke-linecap", "round").attr("opacity", 0.3);
+  lg.append("circle").attr("cx", 13).attr("r", 5).attr("fill", "#888");
+  lg.append("text").attr("x", 34).attr("y", 4).attr("font-size", 11).attr("fill", "#555")
+    .text("dot = middle of 7 models · bar = earliest to latest model");
+
+  const ranges = g.append("g"), dots = g.append("g");
+  const px = yr => yr == null ? neverX : x(Math.max(1950, yr));
+  let rows = [];
+
+  function compute() {
+    const t = state.threshold;
+    rows = futures.map(k => ({
+      k,
+      year: crossing(state.region, k, t),
+      early: crossing(state.region, k, t, "high"),   // warmest model gets there first
+      late: crossing(state.region, k, t, "low")      // coolest model gets there last (or never)
+    }));
+  }
 
   function update() {
+    compute();
     const t = state.threshold;
-    const rows = futures.map(k => ({ k, year: crossing(state.region, k, t) }));
-    const px = d => d.year == null ? neverX : x(Math.max(1950, d.year));
+    const rs = ranges.selectAll("line").data(rows, d => d.k).join("line")
+      .attr("stroke", d => colors[d.k]).attr("stroke-width", 10).attr("stroke-linecap", "round")
+      .attr("y1", d => cy(d.k)).attr("y2", d => cy(d.k));
     const sel = dots.selectAll("g.dot").data(rows, d => d.k).join(enter => {
       const e = enter.append("g").attr("class", "dot");
       e.append("circle").attr("r", 8).attr("stroke", "#fff").attr("stroke-width", 2);
-      e.append("text").attr("font-size", 12).attr("font-weight", 600).attr("dy", -12).attr("text-anchor", "middle");
+      e.append("text").attr("font-size", 12).attr("font-weight", 600).attr("dy", -13).attr("text-anchor", "middle");
       return e;
     });
-    const pos = d => `translate(${px(d)},${y(d.k) + y.bandwidth() / 2})`;
     if (!revealed.threshold) {
-      sel.attr("opacity", 0).attr("transform", d => `translate(${x(2015)},${y(d.k) + y.bandwidth() / 2})`);
+      sel.attr("opacity", 0).attr("transform", d => `translate(${x(2015)},${cy(d.k)})`);
+      rs.attr("opacity", 0).attr("x1", x(2015)).attr("x2", x(2015));
     } else {
-      sel.attr("opacity", 1).transition().duration(350).attr("transform", pos);
+      sel.attr("opacity", 1).transition().duration(350).attr("transform", d => `translate(${px(d.year)},${cy(d.k)})`);
+      rs.attr("opacity", 0.28).transition().duration(350).attr("x1", d => px(d.early)).attr("x2", d => px(d.late));
     }
-    sel
-      .on("mousemove", (e, d) => showTip(e, `${names[d.k]}: ` +
-        (d.year == null ? `does not reach ${fmt(t)}°C by 2100` : `reaches ${fmt(t)}°C in ${d.year}`)))
-      .on("mouseleave", hideTip);
+    const tip = d => `<strong>${names[d.k]}</strong><br>` +
+      (d.year == null ? `Middle of the models: does not reach ${fmt(t)}°C by 2100` : `Middle of the models: ${d.year}`) +
+      `<br>Range across models: ${d.early == null ? "none reach it by 2100" :
+        `${d.early} to ${d.late == null ? "not by 2100" : d.late}`}`;
+    sel.on("mousemove", (e, d) => showTip(e, tip(d))).on("mouseleave", hideTip);
+    rs.on("mousemove", (e, d) => showTip(e, tip(d))).on("mouseleave", hideTip);
     sel.select("circle").attr("fill", d => d.year == null ? "#fff" : colors[d.k])
       .attr("stroke", d => d.year == null ? colors[d.k] : "#fff");
     sel.select("text").attr("fill", d => textColors[d.k]).text(d => d.year == null ? "" : d.year);
 
     const lo = rows[0], hi = rows[3];
+    const span = d => d.early == null ? "" : ` (models range from ${d.early} to ${d.late == null ? "after 2100" : d.late})`;
     let note;
-    if (hi.year == null) note = `${pretty(state.region)} does not reach ${fmt(t)}°C by 2100 on any path.`;
+    if (hi.year == null) note = `${pretty(state.region)} does not reach ${fmt(t)}°C by 2100 on any path, using the middle of the models.`;
     else if (lo.year != null && lo.year < 2015) note = `${pretty(state.region)} had already passed ${fmt(t)}°C by ${lo.year}, before the paths split.`;
-    else if (lo.year == null) note = `On the very high path, ${pretty(state.region)} reaches ${fmt(t)}°C around ${hi.year}. On the low path, it never does.`;
-    else note = `On the very high path, ${pretty(state.region)} reaches ${fmt(t)}°C around ${hi.year}. On the low path, around ${lo.year}.`;
+    else if (lo.year == null) note = `On the very high path, ${pretty(state.region)} reaches ${fmt(t)}°C around ${hi.year}${span(hi)}. On the low path, it never does.`;
+    else note = `On the very high path, ${pretty(state.region)} reaches ${fmt(t)}°C around ${hi.year}${span(hi)}. On the low path, around ${lo.year}${span(lo)}.`;
+    // the paths barely separate before the 2040s, so low thresholds look almost the same on every path
+    const spread = d3.extent(rows.filter(d => d.year != null && d.year >= 2015), d => d.year);
+    const allCross = rows.every(d => d.year != null && d.year >= 2015);
+    if (allCross && spread[1] - spread[0] <= 10)
+      note += ` At this level the four paths cross within about a decade of each other, because they have barely split yet. Try a higher level to see them pull apart.`;
     d3.select("#threshold-note").text(note);
   }
-  // dots start at the 2015 split and slide out to their years
+  // dots start at the 2015 split and slide out to their years; model ranges fade in after
   function reveal(animate) {
     revealed.threshold = true;
-    const sel = dots.selectAll("g.dot");
-    const t = state.threshold;
-    const place = d => {
-      const yr = crossing(state.region, d.k, t);
-      const px = yr == null ? neverX : x(Math.max(1950, yr));
-      return `translate(${px},${y(d.k) + y.bandwidth() / 2})`;
-    };
-    if (!animate) { sel.attr("opacity", 1).attr("transform", place); return; }
+    compute();
+    const sel = dots.selectAll("g.dot").data(rows, d => d.k);
+    const rs = ranges.selectAll("line").data(rows, d => d.k);
+    if (!animate) {
+      sel.attr("opacity", 1).attr("transform", d => `translate(${px(d.year)},${cy(d.k)})`);
+      rs.attr("opacity", 0.28).attr("x1", d => px(d.early)).attr("x2", d => px(d.late));
+      return;
+    }
     sel.transition("reveal").delay((d, i) => i * 180).duration(900).ease(d3.easeCubicOut)
-      .attr("opacity", 1).attr("transform", place);
+      .attr("opacity", 1).attr("transform", d => `translate(${px(d.year)},${cy(d.k)})`);
+    rs.attr("x1", d => px(d.year)).attr("x2", d => px(d.year))
+      .transition("reveal").delay((d, i) => 900 + i * 120).duration(700)
+      .attr("opacity", 0.28).attr("x1", d => px(d.early)).attr("x2", d => px(d.late));
   }
   return { update, reveal };
 }
 
-// ---------- 4. cost of the path: low vs very high warming per region ----------
-function buildCost(gaps, late) {
-  const all = gaps.map(d => ({ region: d.region, gap: d.gap, lo: late(d.region, "ssp126"), hi: late(d.region, "ssp585") }));
-  const x0 = d3.max(all, d => d.hi);
+// ---------- 4. the choice: each region's end-of-century warming under the selected paths ----------
+function buildCost(regions, late) {
+  const all = regions.map(r => {
+    const v = {};
+    futures.forEach(k => { v[k] = late(r, k); });
+    return { region: r, v };
+  });
+  const xMax = d3.max(all, d => d3.max(futures, k => d.v[k]));
+  const shown = new Set(["ssp126", "ssp585"]);   // paths drawn on this chart
   let showAll = false;
+
+  d3.select("#cost-toggles").selectAll("button").data(futures).join("button")
+    .attr("class", d => "toggle" + (shown.has(d) ? " on" : "")).style("--c", d => colors[d]).text(d => names[d])
+    .on("click", (e, d) => {
+      if (shown.has(d) && shown.size === 1) return;    // keep at least one path on
+      shown.has(d) ? shown.delete(d) : shown.add(d);
+      d3.select(e.currentTarget).classed("on", shown.has(d));
+      draw(false);
+    });
 
   const btn = d3.select("#cost-toggle").on("click", () => {
     showAll = !showAll;
@@ -381,11 +730,19 @@ function buildCost(gaps, late) {
     draw(false);
   });
 
-  // short view: the 5 largest gaps, the 5 smallest, and the reader's region if it isn't already there
+  const keys = () => futures.filter(k => shown.has(k));
+  // spread between the coolest and warmest selected path (or the value itself if only one is on)
+  const spread = d => {
+    const vals = keys().map(k => d.v[k]);
+    return vals.length > 1 ? d3.max(vals) - d3.min(vals) : vals[0];
+  };
+
+  // short view: the 5 largest, the 5 smallest, and the reader's region if it isn't already there
   function rowsToShow() {
-    if (showAll) return all;
-    const top = all.slice(0, 5), bottom = all.slice(-5);
-    const mine = all.find(d => d.region === state.region);
+    const sorted = [...all].sort((a, b) => spread(b) - spread(a));
+    if (showAll) return sorted;
+    const top = sorted.slice(0, 5), bottom = sorted.slice(-5);
+    const mine = sorted.find(d => d.region === state.region);
     const rows = [...top];
     if (!top.includes(mine) && !bottom.includes(mine)) rows.push({ sep: "a" }, mine, { sep: "b" });
     else rows.push({ sep: "a" });
@@ -394,73 +751,73 @@ function buildCost(gaps, late) {
 
   function draw(animate) {
     d3.select("#cost").selectAll("svg").remove();
+    const ks = keys(), multi = ks.length > 1;
     const rows = rowsToShow();
-    const rowH = showAll ? 18 : 30, font = showAll ? 11 : 13;
+    const rowH = showAll ? 18 : 30, font = showAll ? 11 : 13, r = showAll ? 4.5 : 6;
     const margin = { top: 34, right: 90, bottom: 36, left: showAll ? 190 : 220 };
     const { g, w, h } = makeSvg("#cost", rows.length * rowH + margin.top + margin.bottom, margin);
-    const x = d3.scaleLinear().domain([0, x0]).nice().range([0, w]);
-    const y = (d, i) => i * rowH + rowH / 2;
+    const x = d3.scaleLinear().domain([0, xMax]).nice().range([0, w]);
+    const ypos = i => i * rowH + rowH / 2;
 
-    // grid + axis
     g.append("g").attr("transform", `translate(0,${h})`).call(d3.axisBottom(x).tickFormat(d => `+${d}°C`));
     g.append("g").selectAll("line").data(x.ticks()).join("line")
       .attr("x1", d => x(d)).attr("x2", d => x(d)).attr("y1", 0).attr("y2", h).attr("stroke", "#f0f0f0");
     g.append("text").attr("x", w / 2).attr("y", h + 32).attr("text-anchor", "middle").attr("font-size", 12)
       .attr("fill", "#555").text("Average warming in 2081-2100 vs 1850-1900");
 
-    // legend
     const lg = g.append("g").attr("transform", "translate(0,-22)");
-    [["ssp126", "Low path"], ["ssp585", "Very high path"]].forEach(([k, label], i) => {
-      lg.append("circle").attr("cx", i * 130 + 6).attr("cy", 0).attr("r", 6).attr("fill", colors[k]);
-      lg.append("text").attr("x", i * 130 + 16).attr("y", 4).attr("font-size", 12).text(label);
+    ks.forEach((k, i) => {
+      lg.append("circle").attr("cx", i * 120 + 6).attr("r", 6).attr("fill", colors[k]);
+      lg.append("text").attr("x", i * 120 + 16).attr("y", 4).attr("font-size", 12).text(shortNames[k] + " path");
     });
-    lg.append("text").attr("x", w + 10).attr("y", 4).attr("font-size", 11).attr("fill", "#666").text("gap");
+    lg.append("text").attr("x", w + 10).attr("y", 4).attr("font-size", 11).attr("fill", "#666").text(multi ? "spread" : "warming");
 
     const row = g.selectAll(".row").data(rows).join("g").attr("class", "row")
-      .attr("transform", (d, i) => `translate(0,${y(d, i)})`);
-
-    // separators between the groups in the short view
+      .attr("transform", (d, i) => `translate(0,${ypos(i)})`);
     row.filter(d => d.sep).append("text").attr("x", -10).attr("text-anchor", "end").attr("dy", 4)
       .attr("font-size", 14).attr("fill", "#999").text("···");
 
     const real = row.filter(d => !d.sep);
     const isMine = d => d.region === state.region;
+    const lo = d => d3.min(ks, k => d.v[k]), hi = d => d3.max(ks, k => d.v[k]);
     real.append("rect").attr("x", -margin.left).attr("y", -rowH / 2).attr("width", w + margin.left + margin.right)
       .attr("height", rowH).attr("fill", d => isMine(d) ? "#fbeaec" : "transparent")
-      .on("mousemove", (e, d) => showTip(e, `<strong>${pretty(d.region)}</strong><br>` +
-        `<span class="dot" style="background:${colors.ssp126}"></span>Low path: ${fmt(d.lo)}°C<br>` +
-        `<span class="dot" style="background:${colors.ssp585}"></span>Very high path: ${fmt(d.hi)}°C<br>` +
-        `Gap: ${d.gap.toFixed(1)}°C`))
+      .on("mousemove", (e, d) => showTip(e, `<strong>${pretty(d.region)}</strong><br>` + futures.map(k =>
+        `<span class="dot" style="background:${colors[k]};opacity:${shown.has(k) ? 1 : 0.35}"></span>` +
+        `${names[k]}: ${fmt(d.v[k])}°C`).join("<br>")))
       .on("mouseleave", hideTip);
     real.append("text").attr("x", -10).attr("dy", 4).attr("text-anchor", "end").attr("font-size", font)
       .attr("font-weight", d => isMine(d) ? 700 : 400).attr("fill", d => isMine(d) ? "#a50026" : "#333")
       .text(d => pretty(d.region)).style("pointer-events", "none");
 
     const grow = animate && !revealed.cost;
-    const line = real.append("line").attr("x1", d => x(d.lo)).attr("x2", d => grow ? x(d.lo) : x(d.hi))
+    const line = real.append("line").attr("x1", d => x(lo(d))).attr("x2", d => grow ? x(lo(d)) : x(hi(d)))
       .attr("stroke", d => isMine(d) ? "#a50026" : "#bbb").attr("stroke-width", showAll ? 2 : 3)
       .style("pointer-events", "none");
-    real.append("circle").attr("cx", d => x(d.lo)).attr("r", showAll ? 4.5 : 6).attr("fill", colors.ssp126)
+    const dots = real.selectAll("circle").data((d, i) => ks.map(k => ({ k, val: d.v[k], lo: lo(d), i }))).join("circle")
+      .attr("r", r).attr("fill", d => colors[d.k]).attr("stroke", "#fff").attr("stroke-width", 1)
+      .attr("cx", d => grow ? x(d.lo) : x(d.val)).attr("opacity", d => grow && d.val !== d.lo ? 0 : 1)
       .style("pointer-events", "none");
-    const hiDot = real.append("circle").attr("cx", d => grow ? x(d.lo) : x(d.hi)).attr("r", showAll ? 4.5 : 6)
-      .attr("fill", colors.ssp585).attr("opacity", grow ? 0 : 1).style("pointer-events", "none");
-    const gapText = real.append("text").attr("x", w + 10).attr("dy", 4).attr("font-size", font)
+    const val = real.append("text").attr("x", w + 10).attr("dy", 4).attr("font-size", font)
       .attr("font-weight", d => isMine(d) ? 700 : 400).attr("fill", d => isMine(d) ? "#a50026" : "#666")
-      .attr("opacity", grow ? 0 : 1).text(d => `+${d.gap.toFixed(1)}°C`).style("pointer-events", "none");
+      .attr("opacity", grow ? 0 : 1).text(d => multi ? `${spread(d).toFixed(1)}°C` : `${fmt(spread(d))}°C`)
+      .style("pointer-events", "none");
 
     if (!revealed.cost && !animate) {   // not on screen yet: wait for the scroll reveal
-      line.attr("x2", d => x(d.lo)); hiDot.attr("cx", d => x(d.lo)).attr("opacity", 0); gapText.attr("opacity", 0);
+      line.attr("x2", d => x(lo(d))); dots.attr("cx", d => x(d.lo)).attr("opacity", d => d.val === d.lo ? 1 : 0);
+      val.attr("opacity", 0);
     }
     if (grow) {
       revealed.cost = true;
-      line.transition().delay((d, i) => i * 60).duration(800).ease(d3.easeCubicOut).attr("x2", d => x(d.hi));
-      hiDot.transition().delay((d, i) => i * 60).duration(800).ease(d3.easeCubicOut).attr("cx", d => x(d.hi)).attr("opacity", 1);
-      gapText.transition().delay((d, i) => i * 60 + 600).duration(300).attr("opacity", 1);
+      line.transition().delay((d, i) => i * 60).duration(800).ease(d3.easeCubicOut).attr("x2", d => x(hi(d)));
+      dots.transition().delay(d => d.i * 60).duration(800)
+        .ease(d3.easeCubicOut).attr("cx", d => x(d.val)).attr("opacity", 1);
+      val.transition().delay((d, i) => i * 60 + 600).duration(300).attr("opacity", 1);
     }
   }
 
   const update = () => draw(false);
-  // lines stretch from the low path to the very high path, row by row
+  // lines stretch from the coolest selected path to the warmest, row by row
   function reveal(animate) {
     if (!animate) { revealed.cost = true; draw(false); return; }
     draw(true);

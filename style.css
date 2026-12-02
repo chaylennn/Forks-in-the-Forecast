@@ -105,3 +105,34 @@ a { color: #2b6cb0; }
   padding: 5px 12px; font-size: 13px; cursor: pointer; margin: 4px 0;
 }
 .show-all:hover { background: #f2f2f2; }
+
+/* map controls */
+.map-controls { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 14px; margin: 8px 0 4px; }
+.seg-group { display: inline-flex; border: 1px solid #bbb; border-radius: 8px; overflow: hidden; }
+.seg { border: none; background: #fff; padding: 5px 12px; font-size: 13px; cursor: pointer; }
+.seg + .seg { border-left: 1px solid #bbb; }
+.seg.on { background: #1f2328; color: #fff; }
+#map-scenarios .toggle { margin: 0 4px 0 0; }
+.year-label { font-size: 14px; }
+#map-year { width: min(220px, 100%); accent-color: var(--accent); }
+#map svg { touch-action: none; }
+.muted { color: var(--muted); }
+.small { font-size: 13px !important; }
+
+/* fork tools + info window */
+.fork-tools { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 12px; margin: 4px 0; }
+.fork-tools label { font-weight: 600; font-size: 14px; }
+.fork-tools select { font-size: 14px; padding: 3px 6px; }
+.detail {
+  position: relative; border: 1px solid var(--line); border-left: 5px solid var(--c, #999);
+  border-radius: 6px; padding: 10px 40px 8px 14px; margin: 6px 0 10px; background: #fff;
+  box-shadow: 0 2px 8px rgba(0,0,0,0.06); max-width: 760px;
+}
+.detail h4 { margin: 0 0 4px; font-size: 16px; }
+.detail p, .detail li { font-size: 14px !important; margin: 4px 0; }
+.detail ul { margin: 4px 0; padding-left: 18px; }
+.detail .close {
+  position: absolute; top: 6px; right: 8px; border: none; background: none;
+  font-size: 20px; line-height: 1; cursor: pointer; color: #666;
+}
+#cost-toggles { margin: 6px 0; }

@@ -4,7 +4,7 @@
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <title>Forks in the Forecast</title>
-  <link rel="stylesheet" href="style.css?v=4">
+  <link rel="stylesheet" href="style.css?v=5">
 </head>
 <body>
 
@@ -28,6 +28,26 @@
   </div>
 
   <main>
+    <!-- MAP -->
+    <section class="step" data-chart="map">
+      <p class="beat">Where in the world</p>
+      <h2>Find your region</h2>
+      <p>
+        Climate scientists split the world's land into 46 regions. Each one is colored by how much warmer it gets
+        compared to the late 1800s. Pick a path and a year to see where warming hits hardest, and click any region to
+        follow it through the rest of the story.
+      </p>
+      <div class="map-controls">
+        <span class="seg-group" id="map-view"></span>
+        <span id="map-scenarios"></span>
+        <label class="year-label" for="map-year">Year: <strong id="map-year-value">2100</strong></label>
+        <input type="range" id="map-year" min="2015" max="2100" step="5" value="2100">
+      </div>
+      <div id="map" class="chart"></div>
+      <p class="muted small" id="map-hint"></p>
+      <p class="callout" id="map-note"></p>
+    </section>
+
     <!-- AND -->
     <section class="step" data-chart="stripes">
       <p class="beat">1 · The past</p>
@@ -52,7 +72,15 @@
         models agree less. Turn paths on or off to compare them, and hover to see the values for any year.
       </p>
       <div id="scenario-toggles"></div>
+      <div class="fork-tools">
+        <label for="compare-select">Compare with:</label>
+        <select id="compare-select"></select>
+        <span class="muted small">Click a path for details · drag across years to zoom in</span>
+        <button id="fork-reset" class="show-all" style="display:none">Reset zoom</button>
+      </div>
       <div id="fork" class="chart"></div>
+      <div id="fork-detail" class="detail" style="display:none"></div>
+      <p class="callout" id="fork-zoom-note" style="display:none"></p>
       <p class="callout" id="fork-note"></p>
     </section>
 
@@ -80,11 +108,12 @@
       <p class="beat">4 · The choice</p>
       <h2>The cost of the path we choose</h2>
       <p>
-        Every region keeps warming on either path, but how much depends on the path we take. Each row shows a region's
-        average warming in 2081-2100 on the low path (green) and the very high path (dark red). The longer the line
-        between them, the more that region has riding on our choices. Your region is highlighted; hover a row for its
-        values.
+        Every region keeps warming on any path, but how much depends on the path we take. Each row shows a region's
+        average warming in 2081-2100 on the selected paths. The longer the line, the more that region has riding on our
+        choices. Turn on the middle and high paths to see where they fall in between. Your region is highlighted; hover
+        a row for all four values.
       </p>
+      <div id="cost-toggles"></div>
       <button id="cost-toggle" class="show-all">Show all 46 regions</button>
       <div id="cost" class="chart"></div>
       <p class="callout takeaway" id="takeaway"></p>
@@ -122,7 +151,9 @@
 
       <p class="links">
         <a href="proposal.html">Our proposal</a> ·
-        Data: <a href="https://console.cloud.google.com/marketplace/product/noaa-public/cmip6">NOAA Public CMIP6 Dataset</a>
+        Data: <a href="https://console.cloud.google.com/marketplace/product/noaa-public/cmip6">NOAA Public CMIP6 Dataset</a> ·
+        Region outlines: <a href="https://github.com/IPCC-WG1/Atlas">IPCC WGI Atlas reference regions (v4)</a> ·
+        Coastlines: <a href="https://www.naturalearthdata.com/">Natural Earth</a>
       </p>
     </section>
   </main>
@@ -130,6 +161,6 @@
   <div id="tooltip"></div>
 
   <script src="https://cdn.jsdelivr.net/npm/d3@7.9.0"></script>
-  <script src="main.js?v=4"></script>
+  <script src="main.js?v=5"></script>
 </body>
 </html>
