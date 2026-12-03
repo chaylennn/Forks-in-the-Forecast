@@ -4,7 +4,7 @@
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <title>Forks in the Forecast</title>
-  <link rel="stylesheet" href="style.css?v=5">
+  <link rel="stylesheet" href="style.css?v=7">
 </head>
 <body>
 
@@ -17,6 +17,13 @@
       6°C (11°F) colder than the late 1800s. By 2100, the place you live could warm by that much again. Or by just a third of it. What we do now
       decides which.
     </p>
+    <div class="why">
+      <p>
+        Most climate graphics show one number for the whole planet, or one predicted future. This page shows
+        <strong>your region</strong>, <strong>four possible futures</strong>, and <strong>how sure the models are</strong>,
+        and lets you explore them yourself.
+      </p>
+    </div>
     <p class="team">Chaylen Nguyen-Tran, Jeffrey Kang, Peter Little, Jayleen Shang</p>
   </header>
 
@@ -75,9 +82,11 @@
       <div class="fork-tools">
         <label for="compare-select">Compare with:</label>
         <select id="compare-select"></select>
-        <span class="muted small">Click a path for details · drag across years to zoom in</span>
         <button id="fork-reset" class="show-all" style="display:none">Reset zoom</button>
       </div>
+      <p class="hint"><strong>Tip:</strong> click and drag across the chart to zoom into a range of years
+        (double-click to zoom back out). Click any path to see details about it.</p>
+      <div id="fork-legend" class="fork-legend" style="display:none"></div>
       <div id="fork" class="chart"></div>
       <div id="fork-detail" class="detail" style="display:none"></div>
       <p class="callout" id="fork-zoom-note" style="display:none"></p>
@@ -161,6 +170,6 @@
   <div id="tooltip"></div>
 
   <script src="https://cdn.jsdelivr.net/npm/d3@7.9.0"></script>
-  <script src="main.js?v=5"></script>
+  <script src="main.js?v=8"></script>
 </body>
 </html>

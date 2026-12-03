@@ -195,7 +195,7 @@ const ordinal = n => n + (["th", "st", "nd", "rd"][(n % 100 - 20) % 10] || ["th"
 function buildMap(regionGeo, land, rowsFor, onPick) {
   const H = 440;
   const svg = d3.select("#map").append("svg").attr("viewBox", [0, 0, W, H]);
-  const mapState = { view: "flat", scenario: "ssp585", year: 2100 };
+  const mapState = { view: "globe", scenario: "ssp585", year: 2100 };
 
   // shared color scale: fixed across scenarios and years so colors are comparable
   const maxWarm = d3.max(regionGeo.features, f => d3.max(rowsFor(f.properties.region, "ssp585"), d => d.median));
@@ -208,7 +208,7 @@ function buildMap(regionGeo, land, rowsFor, onPick) {
   const flat = d3.geoNaturalEarth1().fitExtent([[10, 10], [W - 10, H - 50]], { type: "Sphere" });
   const globe = d3.geoOrthographic().fitExtent([[W / 2 - 190, 10], [W / 2 + 190, H - 50]], { type: "Sphere" })
     .clipAngle(90).rotate([100, -30]);
-  let projection = flat;
+  let projection = globe;   // the globe is the default view
   const path = d3.geoPath(projection);
   const graticule = d3.geoGraticule10();
 
@@ -278,7 +278,7 @@ function buildMap(regionGeo, land, rowsFor, onPick) {
   }));
 
   // controls: view, scenario, year
-  d3.select("#map-view").selectAll("button").data([["flat", "Flat map"], ["globe", "Globe"]]).join("button")
+  d3.select("#map-view").selectAll("button").data([["globe", "Globe"], ["flat", "Flat map"]]).join("button")
     .attr("class", d => "seg" + (d[0] === mapState.view ? " on" : "")).text(d => d[1])
     .on("click", (e, d) => {
       mapState.view = d[0];
@@ -303,6 +303,8 @@ function buildMap(regionGeo, land, rowsFor, onPick) {
 
   function update() { redraw(); recolor(false); centerOn(state.region, true); }
   function reveal() {}
+  svg.style("cursor", "grab");
+  d3.select("#map-hint").text("Drag to spin the globe.");
   redraw(); recolor(false);
   return { update, reveal };
 }
@@ -342,6 +344,7 @@ function buildStripes(rowsFor) {
 // ---------- 2. the fork: lines + model-range bands ----------
 // dash patterns so the paths can be told apart without relying on color
 const dashes = { historical: null, ssp126: "9 4", ssp245: "4 4", ssp370: "1.5 3", ssp585: null };
+const CMP = "#2463c9";   // color for the second (compare) region
 
 function buildFork(rowsFor, late, crossing) {
   const margin = { top: 20, right: 80, bottom: 36, left: 52 };
@@ -356,7 +359,11 @@ function buildFork(rowsFor, late, crossing) {
   const ref = g.append("g");
 
   // data is clipped to the plot area (also used to "draw" the chart on first view)
-  const clipRect = d3.select(g.node().ownerSVGElement).append("defs").append("clipPath").attr("id", "fork-clip")
+  const forkDefs = d3.select(g.node().ownerSVGElement).append("defs");
+  forkDefs.append("marker").attr("id", "fork-arrow").attr("viewBox", "0 0 10 10").attr("refX", 9).attr("refY", 5)
+    .attr("markerWidth", 7).attr("markerHeight", 7).attr("orient", "auto")
+    .append("path").attr("d", "M0,0 L10,5 L0,10 z").attr("fill", "#555");
+  const clipRect = forkDefs.append("clipPath").attr("id", "fork-clip")
     .append("rect").attr("x", 0).attr("y", -20).attr("height", h + 40).attr("width", revealed.fork ? w : 0);
   const plot = g.append("g").attr("clip-path", "url(#fork-clip)");
   const split = plot.append("g");
@@ -408,7 +415,7 @@ function buildFork(rowsFor, late, crossing) {
         `${fmt(d.median)}°C <span style="color:#888">(${fmt(d.low)} to ${fmt(d.high)})</span>`).join("<br>");
     const cmpRows = cmpSeries.flatMap(s => s[1]).filter(d => d.year === year);
     showTip(e, `<strong>${year} · ${pretty(state.region)}</strong><br>` + fmtRows(rows) +
-      (compare && cmpRows.length ? `<br><strong>${pretty(compare)}</strong><br>` + fmtRows(cmpRows) : "") +
+      (compare && cmpRows.length ? `<br><strong style="color:${CMP}">${pretty(compare)} (blue lines)</strong><br>` + fmtRows(cmpRows) : "") +
       `<br><span style="color:#888">Click a path for details · drag to zoom</span>`);
   }
 
@@ -483,7 +490,8 @@ function buildFork(rowsFor, late, crossing) {
 
     // fit the y-axis to what is visible in the current year range
     const vis = current.concat(cmpSeries.flatMap(s => s[1])).filter(d => d.year >= d0 && d.year <= d1);
-    y.domain([Math.min(0, d3.min(vis, d => d.low)), d3.max(vis, d => d.high)]).nice();
+    const top = d3.max(vis, d => d.high);
+    y.domain([Math.min(0, d3.min(vis, d => d.low)), top + Math.max(1, top * 0.25)]).nice();   // headroom for the gap box
     t(yAxis).call(d3.axisLeft(y));
 
     dataG.selectAll(".band").data(series, d => d[0]).join("path").attr("class", "band")
@@ -491,10 +499,18 @@ function buildFork(rowsFor, late, crossing) {
     dataG.selectAll(".path").data(series, d => d[0]).join("path").attr("class", "path")
       .attr("fill", "none").attr("stroke", d => colors[d[0]]).attr("stroke-dasharray", d => dashes[d[0]])
       .call(s => t(s).attr("d", d => line(d[1])));
-    // compare region: thinner, lighter lines in the same styles
+    // compare region: all in one blue (same dash per path), so it reads as a separate region
     cmpG.selectAll(".cmp").data(cmpSeries, d => d[0]).join("path").attr("class", "cmp")
-      .attr("fill", "none").attr("stroke", d => colors[d[0]]).attr("stroke-width", 1.4).attr("opacity", 0.5)
+      .attr("fill", "none").attr("stroke", CMP).attr("stroke-width", 1.7).attr("opacity", 0.85)
       .attr("stroke-dasharray", d => dashes[d[0]]).call(s => t(s).attr("d", d => line(d[1])));
+    cmpG.selectAll(".cmp-label").data(cmpSeries.filter(s => s[0] !== "historical").slice(-1), d => d[0])
+      .join("text").attr("class", "cmp-label").attr("font-size", 11).attr("font-weight", 700).attr("fill", CMP)
+      .attr("text-anchor", "end").attr("paint-order", "stroke").attr("stroke", "#fff").attr("stroke-width", 3)
+      .text(pretty(compare || ""))
+      .call(s => t(s).attr("x", w - 4).attr("y", d => { const r = d[1].find(v => v.year === Math.round(d1)); return r ? y(r.median) - 8 : -99; }));
+    d3.select("#fork-legend").style("display", cmpSeries.length ? null : "none").html(cmpSeries.length ?
+      `<span class="sw" style="background:#555"></span><strong>${pretty(state.region)}</strong> (colored lines) ` +
+      `<span class="sw" style="background:${CMP}"></span><strong style="color:${CMP}">${pretty(compare)}</strong> (blue lines)` : "");
 
     const show2 = y.domain()[1] > 2 && y.domain()[0] < 2;
     ref.selectAll("line").data(show2 ? [2] : []).join("line").attr("x1", 0).attr("x2", w)
@@ -520,21 +536,36 @@ function buildFork(rowsFor, late, crossing) {
     cm.select("circle").attr("fill", d => colors[d.k]);
     cm.select("text").attr("fill", d => textColors[d.k]).attr("y", d => d.dy).text(d => d.yr);
     t(cm).attr("transform", d => `translate(${x(d.yr)},${y(2)})`);
+    // title for the dots, to the left of the first one
+    const first = marks2[0];
+    crossG.selectAll("text.cross-title").data(first ? [first] : []).join("text").attr("class", "cross-title")
+      .attr("text-anchor", "end").attr("font-size", 11).attr("font-weight", 700).attr("fill", "#333")
+      .attr("paint-order", "stroke").attr("stroke", "#fff").attr("stroke-width", 3)
+      .text("First year above +2°C →")
+      .call(s => t(s).attr("x", d => x(d.yr) - 20).attr("y", y(2) + 18));
 
     // bracket: the end-of-century gap between the low and very high paths
-    const hasBoth = state.active.has("ssp126") && state.active.has("ssp585") && d1 >= 2100;
+    const hasBoth = state.active.has("ssp126") && state.active.has("ssp585") && d1 >= 2100 && d0 <= 1950;
     const bLo = late(state.region, "ssp126"), bHi = late(state.region, "ssp585");
     const bx = w + 3;
     const br = bracketG.selectAll("g.bracket").data(hasBoth ? [1] : []).join(enter => {
       const e = enter.append("g").attr("class", "bracket");
-      e.append("path").attr("fill", "none").attr("stroke", "#333").attr("stroke-width", 1.2);
-      e.append("text").attr("font-size", 11).attr("font-weight", 700).attr("text-anchor", "end")
-        .attr("paint-order", "stroke").attr("stroke", "#fff").attr("stroke-width", 4);
+      e.append("path").attr("class", "brace").attr("fill", "none").attr("stroke", "#333").attr("stroke-width", 1.2);
+      e.append("path").attr("class", "arrow").attr("fill", "none").attr("stroke", "#555").attr("stroke-width", 1.2)
+        .attr("marker-end", "url(#fork-arrow)");
+      const box = e.append("g").attr("class", "gap-box").attr("transform", `translate(${w - 250},4)`);
+      box.append("rect").attr("width", 236).attr("height", 50).attr("rx", 6)
+        .attr("fill", "#fff").attr("stroke", "#bbb");
+      box.append("text").attr("class", "t1").attr("x", 10).attr("y", 21).attr("font-size", 13).attr("font-weight", 700);
+      box.append("text").attr("class", "t2").attr("x", 10).attr("y", 39).attr("font-size", 11.5).attr("fill", "#555")
+        .text("between the low and very high paths");
       return e;
     });
-    t(br.select("path")).attr("d", `M${bx},${y(bLo)} h4 V${y(bHi)} h-4`);
-    t(br.select("text")).attr("x", x(2080) - 6).attr("y", (y(bLo) + y(bHi)) / 2 + 4)
-      .text(`${(bHi - bLo).toFixed(1)}°C gap by 2081-2100`);
+    const mid = (y(bLo) + y(bHi)) / 2;
+    t(br.select(".brace")).attr("d", `M${bx},${y(bLo)} h4 V${y(bHi)} h-4`);
+    br.select(".t1").text(`${(bHi - bLo).toFixed(1)}°C gap by 2081-2100`);
+    // curved arrow from the box to the middle of the bracket
+    t(br.select(".arrow")).attr("d", `M${w - 20},54 C ${w - 10},${(54 + y(bHi)) / 2} ${bx + 14},${y(bHi) - 30} ${bx + 6},${y(bHi) - 4}`);
 
     // end labels at the right edge of the visible range, nudged apart
     const endYear = Math.round(d1);
@@ -582,7 +613,7 @@ function buildFork(rowsFor, late, crossing) {
     d3.select("#fork-note").html(
       `By the end of the century (2081-2100 average), ${pretty(state.region)} is about <strong>${fmt(lo)}°C</strong> ` +
       `warmer on the low path and <strong>${fmt(hi)}°C</strong> warmer on the very high path. Same past, very different futures.` +
-      (cmpSeries.length ? ` For comparison, ${pretty(compare)} (thin lines) is about <strong>${fmt(late(compare, "ssp126"))}°C</strong> ` +
+      (cmpSeries.length ? ` For comparison, ${pretty(compare)} (blue lines) is about <strong>${fmt(late(compare, "ssp126"))}°C</strong> ` +
         `and <strong>${fmt(late(compare, "ssp585"))}°C</strong>.` : ""));
   }
   // draw the shared past first, pause at the fork, then let the four paths branch out

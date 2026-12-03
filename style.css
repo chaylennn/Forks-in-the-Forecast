@@ -136,3 +136,20 @@ a { color: #2b6cb0; }
   font-size: 20px; line-height: 1; cursor: pointer; color: #666;
 }
 #cost-toggles { margin: 6px 0; }
+
+/* fork chart: zoom tip + compare legend */
+.hint {
+  display: inline-block; background: #eef4fb; border: 1px solid #cfe0f3; color: #24466e;
+  border-radius: 8px; padding: 6px 12px; font-size: 14px !important; margin: 6px 0 2px;
+}
+.fork-legend { font-size: 14px; margin: 6px 0 0; display: flex; flex-wrap: wrap; align-items: center; gap: 4px 6px; }
+.fork-legend .sw { display: inline-block; width: 22px; height: 3px; border-radius: 2px; margin: 0 4px 3px 10px; vertical-align: middle; }
+.fork-legend .sw:first-child { margin-left: 0; }
+#fork .brush .selection { fill: #2463c9; fill-opacity: 0.12; stroke: #2463c9; stroke-opacity: 0.5; }
+
+/* intro: why this page */
+.why { max-width: 760px; margin: 18px 0 16px; padding: 14px 18px; background: var(--soft); border-radius: 8px; }
+.why p, .why li { font-size: 16px; line-height: 1.55; }
+.why p { margin: 0 0 8px; }
+.why ul { margin: 4px 0 0; padding-left: 20px; }
+.why li { margin-bottom: 4px; }
