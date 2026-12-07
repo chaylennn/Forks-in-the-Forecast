@@ -4,172 +4,258 @@
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <title>Forks in the Forecast</title>
-  <link rel="stylesheet" href="style.css?v=7">
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <link href="https://fonts.googleapis.com/css2?family=Fraunces:opsz,wght@9..144,500;9..144,700&family=Inter:wght@400;500;600;700&display=swap" rel="stylesheet">
+  <link rel="stylesheet" href="style.css?v=10">
 </head>
 <body>
 
-  <!-- HOOK -->
+  <!-- ============ HERO ============ -->
   <header class="hero">
-    <p class="kicker">DSC 106 Final Project · Prototype</p>
-    <h1>Forks in the Forecast</h1>
-    <p class="hook">
-      The last ice age, when thick ice sheets covered much of North America and northern Europe, was only about
-      6°C (11°F) colder than the late 1800s. By 2100, the place you live could warm by that much again. Or by just a third of it. What we do now
-      decides which.
-    </p>
-    <div class="why">
-      <p>
-        Most climate graphics show one number for the whole planet, or one predicted future. This page shows
-        <strong>your region</strong>, <strong>four possible futures</strong>, and <strong>how sure the models are</strong>,
-        and lets you explore them yourself.
+    <div class="hero-inner">
+      <p class="kicker">DSC 106 Final Project · CMIP6 climate projections</p>
+      <h1>Forks in the<br>Forecast</h1>
+      <p class="deck">How much hotter will your part of the world get, and how much of that is still up to us?</p>
+      <p class="hook">
+        The last ice age, when thick ice sheets covered much of North America and northern Europe, was only about
+        6°C colder than the late 1800s. By 2100, some places could warm by that much again. Others by just a third of it.
+        What we do now decides which.
       </p>
+      <p class="byline">Chaylen Nguyen-Tran, Jeffrey Kang, Peter Little, Jayleen Shang</p>
     </div>
-    <p class="team">Chaylen Nguyen-Tran, Jeffrey Kang, Peter Little, Jayleen Shang</p>
+    <figure class="hero-stripes">
+      <div id="hero-stripes"></div>
+      <figcaption>
+        Each stripe is one year of land warming, averaged over 46 regions. After 2015 the stripes split:
+        <span class="cap-low">top, if emissions are cut quickly</span> · <span class="cap-high">bottom, if fossil fuel use stays very high</span>.
+      </figcaption>
+    </figure>
+    <a class="scroll-cue" href="#guess">Scroll to begin <span aria-hidden="true">↓</span></a>
   </header>
 
-  <!-- REGION PICKER (sticky so every chart follows it) -->
+  <!-- ============ STICKY REGION PICKER ============ -->
   <div class="picker" id="picker">
-    <label for="region-select">Your region:</label>
+    <label for="region-select">Your region</label>
     <select id="region-select"></select>
     <span class="quick" id="quick-picks"></span>
   </div>
 
   <main>
-    <!-- MAP -->
-    <section class="step" data-chart="map">
-      <p class="beat">Where in the world</p>
+
+    <!-- ============ GUESS FIRST ============ -->
+    <section class="chapter guess" id="guess">
+      <p class="eyebrow">Before we start</p>
+      <h2>Make a guess</h2>
+      <p class="lede">
+        If the world keeps relying heavily on fossil fuels, how much warmer do you think
+        <strong class="region-name"></strong> will be by the end of this century, compared to the late 1800s?
+      </p>
+      <div class="guess-box">
+        <div class="guess-row">
+          <input type="range" id="guess-input" min="0" max="12" step="0.5" value="3" aria-label="Your guess in degrees Celsius">
+          <output id="guess-value">+3.0°C</output>
+        </div>
+        <button id="guess-btn" class="btn">Reveal the answer</button>
+        <div id="guess-result" class="guess-result" hidden>
+          <div id="guess-chart"></div>
+          <p id="guess-text"></p>
+        </div>
+      </div>
+    </section>
+
+    <!-- ============ 01 MAP ============ -->
+    <section class="chapter fade" data-chart="map">
+      <p class="eyebrow">01 · Where in the world</p>
       <h2>Find your region</h2>
-      <p>
-        Climate scientists split the world's land into 46 regions. Each one is colored by how much warmer it gets
-        compared to the late 1800s. Pick a path and a year to see where warming hits hardest, and click any region to
-        follow it through the rest of the story.
+      <p class="lede">
+        Climate scientists split the world's land into 46 regions. Each one is colored by how much warmer it gets than
+        the late 1800s. Pick a path and a year, then click any region to follow it through the story.
       </p>
       <div class="map-controls">
         <span class="seg-group" id="map-view"></span>
         <span id="map-scenarios"></span>
-        <label class="year-label" for="map-year">Year: <strong id="map-year-value">2100</strong></label>
+        <label class="year-label" for="map-year">Year <strong id="map-year-value">2100</strong></label>
         <input type="range" id="map-year" min="2015" max="2100" step="5" value="2100">
       </div>
       <div id="map" class="chart"></div>
-      <p class="muted small" id="map-hint"></p>
-      <p class="callout" id="map-note"></p>
+      <p class="map-hint" id="map-hint"></p>
+      <p class="note" id="map-note"></p>
     </section>
 
-    <!-- AND -->
-    <section class="step" data-chart="stripes">
-      <p class="beat">1 · The past</p>
-      <h2>The warming has already started</h2>
-      <p>
-        Every region has warmed since the late 1800s, some more than others. Each stripe below is one year in
-        <strong class="region-name"></strong>, from 1850 to 2014. Blue years were cooler than the late-1800s average, and
-        red years were warmer. Notice how the stripes turn red as human emissions grow.
-      </p>
-      <div id="stripes" class="chart"></div>
-      <p class="callout" id="stripes-note"></p>
-    </section>
-
-    <!-- BUT -->
-    <section class="step" data-chart="fork">
-      <p class="beat">2 · The fork</p>
-      <h2>After 2015, the future forks</h2>
-      <p>
-        Climate scientists run their models under four "what if" scenarios, from cutting emissions quickly (green) to
-        relying heavily on fossil fuels (dark red). The gray line is the region's past. Each line is the middle estimate
-        of 7 climate models, and the shaded band around it shows the range those models give, so a wider band means the
-        models agree less. Turn paths on or off to compare them, and hover to see the values for any year.
-      </p>
-      <div id="scenario-toggles"></div>
-      <div class="fork-tools">
-        <label for="compare-select">Compare with:</label>
-        <select id="compare-select"></select>
-        <button id="fork-reset" class="show-all" style="display:none">Reset zoom</button>
+    <!-- ============ 02-06 SCROLLYTELLING: THE FORK ============ -->
+    <section class="scrolly" id="scrolly">
+      <div class="scrolly-graphic">
+        <div class="graphic-card">
+          <p class="graphic-title"><span class="region-name"></span>, 1850 to 2100</p>
+          <div id="scenario-toggles"></div>
+          <div class="fork-tools" id="fork-tools">
+            <label for="compare-select">Compare with</label>
+            <select id="compare-select"></select>
+            <button id="fork-reset" class="btn-ghost" style="display:none">Reset zoom</button>
+          </div>
+          <div id="fork-legend" class="fork-legend" style="display:none"></div>
+          <div id="fork" class="chart"></div>
+          <div id="fork-detail" class="detail" style="display:none"></div>
+          <p class="note small" id="fork-zoom-note" style="display:none"></p>
+        </div>
       </div>
-      <p class="hint"><strong>Tip:</strong> click and drag across the chart to zoom into a range of years
-        (double-click to zoom back out). Click any path to see details about it.</p>
-      <div id="fork-legend" class="fork-legend" style="display:none"></div>
-      <div id="fork" class="chart"></div>
-      <div id="fork-detail" class="detail" style="display:none"></div>
-      <p class="callout" id="fork-zoom-note" style="display:none"></p>
-      <p class="callout" id="fork-note"></p>
+
+      <div class="scrolly-steps">
+        <article class="step" data-stage="1">
+          <div class="step-inner">
+          <p class="eyebrow">02 · And</p>
+          <h3>The warming has already started</h3>
+          <p>Every region has warmed since the late 1800s. By 2014, <strong class="region-name"></strong> was already
+            about <strong id="s-past"></strong> warmer.</p>
+          </div>
+        </article>
+        <article class="step" data-stage="2">
+          <div class="step-inner">
+          <p class="eyebrow">03 · But</p>
+          <h3>In 2015, the future forks</h3>
+          <p>From here, the path depends on how much the world emits. <span class="c-low">Green</span> is a fast switch to
+            clean energy. <span class="c-high">Dark red</span> is heavy reliance on fossil fuels. By the end of the century,
+            <strong class="region-name"></strong> lands anywhere from <strong id="s-lo"></strong> to
+            <strong id="s-hi"></strong>.</p>
+          </div>
+        </article>
+        <article class="step" data-stage="3">
+          <div class="step-inner">
+          <p class="eyebrow">04 · But</p>
+          <h3>The models don't fully agree</h3>
+          <p>Each line is the middle estimate of 7 climate models. The shaded band shows their full range, so a wider band
+            means more uncertainty. The bands grow as the century goes on.</p>
+          </div>
+        </article>
+        <article class="step" data-stage="4">
+          <div class="step-inner">
+          <p class="eyebrow">05 · Therefore</p>
+          <h3>The path decides when +2°C arrives</h3>
+          <p id="s-cross"></p>
+          </div>
+        </article>
+        <article class="step" data-stage="5">
+          <div class="step-inner">
+          <p class="eyebrow">06 · Therefore</p>
+          <h3>The gap is the cost of our choice</h3>
+          <p>By 2081 to 2100, the low and very high paths are about <strong id="s-gap"></strong> apart in
+            <strong class="region-name"></strong>. That gap is what is still up to us.</p>
+          </div>
+        </article>
+        <article class="step step-last" data-stage="6">
+          <div class="step-inner">
+          <p class="eyebrow">Your turn</p>
+          <h3>Explore the chart</h3>
+          <p>Turn paths on or off, click any path for details, drag across the chart to zoom into a range of years, or
+            compare with a second region. Double-click to zoom back out.</p>
+          <p class="note small" id="fork-note"></p>
+          </div>
+        </article>
+      </div>
     </section>
 
-    <!-- BUT (threshold) -->
-    <section class="step" data-chart="threshold">
-      <p class="beat">3 · The thresholds</p>
-      <h2>The path decides when a line is crossed</h2>
-      <p>
-        Drag the slider to pick a warming level. Each dot shows the year <strong class="region-name"></strong> first
-        reaches it under each scenario. The +2°C mark comes from global climate goals like the Paris Agreement, which aim
-        to keep the planet's average warming below 2°C. That global average includes the oceans, which warm more slowly,
-        so most land regions pass +2°C before the planet as a whole does. Here we use it as a reference point for your
-        region.
+    <!-- ============ 07 THRESHOLDS ============ -->
+    <section class="chapter fade" data-chart="threshold">
+      <p class="eyebrow">07 · Pick a warming level</p>
+      <h2>When does each path cross the line?</h2>
+      <p class="lede">
+        Drag the slider to pick a warming level. Each dot is the year <strong class="region-name"></strong> first reaches
+        it, and the faint bar shows the earliest to latest year across the 7 models. The +2°C mark comes from the Paris
+        Agreement's global goal; land warms faster than the global average, so most regions pass it sooner.
       </p>
       <div class="slider-row">
-        <label for="threshold">Warming level: <strong id="threshold-value">+2.0°C</strong></label>
+        <label for="threshold">Warming level <strong id="threshold-value">+2.0°C</strong></label>
         <input type="range" id="threshold" min="1" max="6" step="0.5" value="2">
       </div>
       <div id="threshold-chart" class="chart"></div>
-      <p class="callout" id="threshold-note"></p>
+      <p class="note" id="threshold-note"></p>
     </section>
 
-    <!-- THEREFORE -->
-    <section class="step" data-chart="cost">
-      <p class="beat">4 · The choice</p>
-      <h2>The cost of the path we choose</h2>
-      <p>
-        Every region keeps warming on any path, but how much depends on the path we take. Each row shows a region's
-        average warming in 2081-2100 on the selected paths. The longer the line, the more that region has riding on our
-        choices. Turn on the middle and high paths to see where they fall in between. Your region is highlighted; hover
-        a row for all four values.
+    <!-- ============ BY THE NUMBERS ============ -->
+    <section class="chapter fade stats-section">
+      <p class="eyebrow">By the numbers</p>
+      <h2>Not every place has the same amount at stake</h2>
+      <div class="stats" id="stats"></div>
+    </section>
+
+    <!-- ============ 08 THE CHOICE ============ -->
+    <section class="chapter fade" data-chart="cost">
+      <p class="eyebrow">08 · The choice</p>
+      <h2>How much is riding on our choices, region by region</h2>
+      <p class="lede">
+        Each row shows a region's average warming in 2081 to 2100 on the selected paths. The longer the line, the more
+        that region has at stake. Turn on the middle and high paths to see where they fall in between.
       </p>
       <div id="cost-toggles"></div>
-      <button id="cost-toggle" class="show-all">Show all 46 regions</button>
+      <button id="cost-toggle" class="btn-ghost">Show all 46 regions</button>
       <div id="cost" class="chart"></div>
-      <p class="callout takeaway" id="takeaway"></p>
     </section>
 
-    <!-- PROTOTYPE WRITE-UP -->
-    <section class="writeup">
-      <h2>Prototype write-up</h2>
+    <!-- ============ TAKEAWAY ============ -->
+    <section class="takeaway-section">
+      <p class="eyebrow">Takeaway</p>
+      <p class="big-quote">Warming has already started everywhere. <em>How much more</em> is still up to us.</p>
+      <p class="takeaway" id="takeaway"></p>
+    </section>
 
-      <h3>What have we done so far?</h3>
-      <p>
-        We processed CMIP6 temperature data from 7 climate models into one CSV with yearly warming for 46 IPCC land
-        regions under the historical runs and four future scenarios. We laid out the full structure of our explorable
-        explanation, following an and-but-therefore story: the shared past, the fork after 2015, the thresholds each
-        path crosses, and the cost of choosing the high-emissions path. We built rough versions of four linked D3 charts:
-        warming stripes, the forking line chart with model ranges, a threshold timeline, and a low-vs-very-high comparison across regions.
-        Every chart updates when the reader picks a region, and we added interactions like scenario toggles, hover
-        tooltips, a warming-level slider, and short summary text that changes with the region. We also added scroll
-        animations so the story plays out as the reader moves down the page: the warming stripes fill in year by year,
-        the fork chart draws the shared past and then branches into the four futures at 2015, the threshold dots slide
-        out to their crossing years, and the comparison lines stretch from the low path to the very high path.
-      </p>
+    <!-- ============ VIDEO ============ -->
+    <section class="chapter video-section" id="video">
+      <p class="eyebrow">Watch</p>
+      <h2>Our demo video</h2>
+      <div class="video-wrap">
+        <!-- Paste your YouTube embed here, for example:
+        <iframe src="https://www.youtube.com/embed/VIDEO_ID" title="Forks in the Forecast demo video"
+          allow="accelerometer; autoplay; clipboard-write; encrypted-media; gyroscope; picture-in-picture" allowfullscreen></iframe>
+        and delete the placeholder div below. -->
+        <div class="video-placeholder">Video coming soon</div>
+      </div>
+    </section>
 
-      <h3>What will be the most challenging part to design, and why?</h3>
-      <p>
-        The biggest challenge will be adding a map so readers can pick their region by location. That means drawing the
-        IPCC region boundaries in D3, making them easy to click, and keeping the map in sync with every other chart on
-        the page. We also have to show uncertainty honestly, since the models disagree, especially in high-latitude
-        regions, and the shaded ranges need to inform readers without overwhelming them. Another challenge is making the
-        page feel engaging, so readers want to keep scrolling instead of skimming past the charts, which we plan to do
-        with annotations that point out key moments (like the year a region crosses +2°C) and scroll-triggered changes.
-        Finally, styling will take work: we want a consistent look across all four charts, with colors, fonts, and
-        spacing that feel polished and keep the focus on the data.
-      </p>
-
-      <p class="links">
-        <a href="proposal.html">Our proposal</a> ·
-        Data: <a href="https://console.cloud.google.com/marketplace/product/noaa-public/cmip6">NOAA Public CMIP6 Dataset</a> ·
-        Region outlines: <a href="https://github.com/IPCC-WG1/Atlas">IPCC WGI Atlas reference regions (v4)</a> ·
-        Coastlines: <a href="https://www.naturalearthdata.com/">Natural Earth</a>
-      </p>
+    <!-- ============ ABOUT / WRITE-UP ============ -->
+    <section class="chapter about">
+      <details>
+        <summary>About this project: data, methods, and design</summary>
+        <h3>Data</h3>
+        <p>
+          We used near-surface air temperature (<code>tas</code>) from CMIP6, the climate model archive behind the IPCC
+          reports, from the <a href="https://console.cloud.google.com/marketplace/product/noaa-public/cmip6">NOAA public
+          dataset on Google Cloud</a>. We kept 7 models that ran all five experiments (ACCESS-CM2, CanESM5, GFDL-ESM4,
+          IPSL-CM6A-LR, MIROC6, MPI-ESM1-2-LR, MRI-ESM2-0) and the historical run plus four future scenarios
+          (SSP1-2.6, SSP2-4.5, SSP3-7.0, SSP5-8.5).
+        </p>
+        <h3>Processing</h3>
+        <ol>
+          <li>Converted monthly temperature from Kelvin to °C and averaged it by year.</li>
+          <li>Averaged grid cells within each of the 46 IPCC AR6 land regions, weighted by latitude.</li>
+          <li>Measured warming relative to each model's own 1850-1900 average.</li>
+          <li>Took the median of the 7 models as the main line and the min and max as the range.</li>
+          <li>Smoothed with a 10-year rolling average and cut the data at 2100.</li>
+        </ol>
+        <h3>Design choices</h3>
+        <p>
+          The story follows an and-but-therefore structure: the warming that already happened, the fork in 2015, and the
+          consequences of each path. One chart stays on screen while the steps build it up, so readers see each layer
+          added rather than all at once. Scenarios run from green (low emissions) to dark red (very high), each with its
+          own line style so the chart still reads without color. Shaded bands show model disagreement instead of hiding
+          it. Every chart follows the region the reader picks, so the story is about where they live.
+        </p>
+        <h3>Team</h3>
+        <p>Chaylen Nguyen-Tran, Jeffrey Kang, Peter Little, Jayleen Shang. <a href="proposal.html">Our proposal</a>.</p>
+      </details>
     </section>
   </main>
+
+  <footer>
+    <p>DSC 106, UC San Diego · Data: <a href="https://console.cloud.google.com/marketplace/product/noaa-public/cmip6">NOAA Public CMIP6 Dataset</a> ·
+      Region outlines: <a href="https://github.com/IPCC-WG1/Atlas">IPCC WGI Atlas reference regions (v4)</a> ·
+      Coastlines: <a href="https://www.naturalearthdata.com/">Natural Earth</a></p>
+    <p><a href="#top" onclick="window.scrollTo({top:0,behavior:'smooth'});return false;">Back to top ↑</a></p>
+  </footer>
 
   <div id="tooltip"></div>
 
   <script src="https://cdn.jsdelivr.net/npm/d3@7.9.0"></script>
-  <script src="main.js?v=8"></script>
+  <script src="main.js?v=10"></script>
 </body>
 </html>

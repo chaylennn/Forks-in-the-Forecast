@@ -85,7 +85,6 @@ const scenarioBlurbs = {
   ssp370: "Countries cooperate less and focus on their own security. Emissions roughly double by 2100.",
   ssp585: "Fast growth powered by fossil fuels. Emissions roughly double by 2050 and stay high."
 };
-
 // ---------- load data once, then build every chart ----------
 Promise.all([
   d3.csv("data/climate_paths.csv", d3.autoType),
@@ -105,17 +104,17 @@ Promise.all([
   const regions = [...byKey.keys()].sort((a, b) => pretty(a).localeCompare(pretty(b)));
   if (!regions.includes(state.region)) state.region = regions[0];
 
-  // region picker + quick picks
+  // region picker, grouped by part of the world
   const select = d3.select("#region-select");
-  // grouped by part of the world, alphabetical inside each group; anything unlisted goes in "Other"
   const listed = new Set(regionGroups.flatMap(g => g[1]));
   const groups = regionGroups.map(([name, rs]) => [name, rs.filter(r => regions.includes(r))]);
   const other = regions.filter(r => !listed.has(r));
   if (other.length) groups.push(["Other", other]);
-  select.selectAll("optgroup").data(groups.filter(g => g[1].length)).join("optgroup")
+  const fillGroups = sel => sel.selectAll("optgroup").data(groups.filter(g => g[1].length)).join("optgroup")
     .attr("label", d => d[0])
     .selectAll("option").data(d => [...d[1]].sort((a, b) => pretty(a).localeCompare(pretty(b))))
     .join("option").attr("value", d => d).text(pretty);
+  fillGroups(select);
   select.property("value", state.region).on("change", e => setRegion(e.target.value));
 
   const gaps = regions.map(r => ({ region: r, gap: late(r, "ssp585") - late(r, "ssp126") }))
@@ -127,23 +126,22 @@ Promise.all([
     { label: `Slowest: ${pretty(hottest[hottest.length - 1])}`, region: hottest[hottest.length - 1] }
   ];
   const quick = d3.select("#quick-picks");
-  quick.append("span").text("Try: ");
+  quick.append("span").text("Try ");
   quick.selectAll("button").data(picks).join("button").attr("class", "pick").text(d => d.label)
     .on("click", (e, d) => setRegion(d.region));
 
+  buildHeroStripes(regions, rowsFor);
+  const guess = buildGuess(late);
   const map = buildMap(regionGeo, land, rowsFor, r => setRegion(r));
-  const stripes = buildStripes(rowsFor);
   const fork = buildFork(rowsFor, late, crossing);
   const threshold = buildThreshold(crossing);
   const cost = buildCost(regions, late);
+  buildStats(regions, late);
 
   // second region to overlay on the fork chart
   const cmpSel = d3.select("#compare-select");
   cmpSel.append("option").attr("value", "").text("None");
-  cmpSel.selectAll("optgroup").data(groups.filter(g => g[1].length)).join("optgroup")
-    .attr("label", d => d[0])
-    .selectAll("option").data(d => [...d[1]].sort((a, b) => pretty(a).localeCompare(pretty(b))))
-    .join("option").attr("value", d => d).text(pretty);
+  fillGroups(cmpSel);
   cmpSel.on("change", e => fork.setCompare(e.target.value));
 
   d3.select("#threshold").on("input", e => {
@@ -156,24 +154,54 @@ Promise.all([
     state.region = r;
     select.property("value", r);
     d3.selectAll(".region-name").text(pretty(r));
-    map.update(); stripes.update(); fork.update(); threshold.update(); cost.update();
+    guess.update(); map.update(); fork.update(); threshold.update(); cost.update();
 
+    // numbers in the scroll steps
+    const past = rowsFor(r, "historical").find(d => d.year === 2014);
     const lo = late(r, "ssp126"), hi = late(r, "ssp585");
+    d3.select("#s-past").text(`${fmt(past.median)}°C`);
+    d3.select("#s-lo").text(`${fmt(lo)}°C`);
+    d3.select("#s-hi").text(`${fmt(hi)}°C`);
+    d3.select("#s-gap").text(`${(hi - lo).toFixed(1)}°C`);
+    const cHi = crossing(r, "ssp585", 2), cLo = crossing(r, "ssp126", 2);
+    let cross;
+    if (cLo != null && cLo < 2015) cross = `${pretty(r)} had already passed +2°C by ${cLo}, before the paths split. Every path just keeps climbing from there.`;
+    else cross = `The dashed line marks +2°C. On the very high path, ${pretty(r)} crosses it around <strong>${cHi ?? "after 2100"}</strong>. ` +
+      `On the low path, ${cLo == null ? "it <strong>never does</strong> before 2100" : `around <strong>${cLo}</strong>`}.`;
+    d3.select("#s-cross").html(cross);
+
     const rank = gaps.findIndex(d => d.region === r) + 1;
     const rankText = rank === 1 ? "the largest gap" : `the ${ordinal(rank)} largest gap`;
     d3.select("#takeaway").html(
-      `In ${pretty(r)}, taking the low path instead of the very high one avoids about ` +
+      `In <strong>${pretty(r)}</strong>, taking the low path instead of the very high one avoids about ` +
       `<strong>${(hi - lo).toFixed(1)}°C</strong> of warming by the end of the century (${fmt(lo)}°C instead of ${fmt(hi)}°C). ` +
-      `That is ${rankText} of all ${gaps.length} regions. The future is not fixed: the path we choose still matters.`);
+      `That is ${rankText} of all ${gaps.length} regions.`);
   }
 
   setRegion(state.region);
 
-  // scroll effects: fade each section in and play its chart animation once
-  const charts = { map, stripes, fork, threshold, cost };
+  // ---- scrollytelling: each step sets the fork chart's stage ----
   const steps = document.querySelectorAll(".step");
   if (!("IntersectionObserver" in window) || reduceMotion) {
-    steps.forEach(el => el.classList.add("in"));
+    steps.forEach(el => el.classList.add("active"));
+    fork.setStage(6, false);
+  } else {
+    fork.setStage(1, false);
+    const stepIO = new IntersectionObserver(entries => {
+      entries.forEach(entry => {
+        if (!entry.isIntersecting) return;
+        steps.forEach(el => el.classList.toggle("active", el === entry.target));
+        fork.setStage(+entry.target.dataset.stage);
+      });
+    }, { rootMargin: "-45% 0px -45% 0px" });
+    steps.forEach(el => stepIO.observe(el));
+  }
+
+  // ---- fade chapters in and play each chart's first animation ----
+  const charts = { map, threshold, cost };
+  const fades = document.querySelectorAll(".fade");
+  if (!("IntersectionObserver" in window) || reduceMotion) {
+    fades.forEach(el => el.classList.add("in"));
     Object.values(charts).forEach(c => c.reveal(false));
   } else {
     const io = new IntersectionObserver(entries => {
@@ -184,13 +212,117 @@ Promise.all([
         if (c) setTimeout(() => c.reveal(true), 250);
         io.unobserve(entry.target);
       });
-    }, { threshold: 0.2 });
-    steps.forEach(el => io.observe(el));
+    }, { threshold: 0.15 });
+    fades.forEach(el => io.observe(el));
   }
 });
 
 const ordinal = n => n + (["th", "st", "nd", "rd"][(n % 100 - 20) % 10] || ["th", "st", "nd", "rd"][n % 100] || "th");
 
+// ---------- hero: warming stripes that fork in 2015 ----------
+function buildHeroStripes(regions, rowsFor) {
+  const avg = s => d3.rollups(regions.flatMap(r => rowsFor(r, s)), v => d3.mean(v, d => d.median), d => d.year)
+    .sort((a, b) => a[0] - b[0]);
+  const hist = avg("historical"), low = avg("ssp126"), high = avg("ssp585");
+  const Wd = 1180, H = 150, top = 6, gap = 3;
+  const x = d3.scaleBand().domain(d3.range(1850, 2101)).range([0, Wd]);
+  const color = d3.scaleDiverging(t => d3.interpolateRdBu(1 - t)).domain([-0.6, 0, 6]).clamp(true);
+  const svg = d3.select("#hero-stripes").append("svg").attr("viewBox", [0, 0, Wd, H + 26])
+    .attr("role", "img").attr("aria-label", "Warming stripes from 1850 to 2100, splitting into a low and a very high emissions future in 2015");
+  const half = (H - gap) / 2;
+  const bars = [
+    ...hist.map(([yr, v]) => ({ yr, v, y: top, h: H })),
+    ...low.map(([yr, v]) => ({ yr, v, y: top, h: half })),
+    ...high.map(([yr, v]) => ({ yr, v, y: top + half + gap, h: half }))
+  ];
+  const rects = svg.append("g").selectAll("rect").data(bars).join("rect")
+    .attr("x", d => x(d.yr)).attr("width", x.bandwidth() + 0.6).attr("y", d => d.y).attr("height", d => d.h)
+    .attr("fill", d => color(d.v)).attr("opacity", reduceMotion ? 1 : 0);
+  if (!reduceMotion) rects.transition().delay(d => (d.yr - 1850) * 7).duration(300).attr("opacity", 1);
+
+  // year ticks + the fork marker
+  const ax = svg.append("g").attr("font-size", 12).attr("fill", "#5d636b").attr("font-family", "Inter, sans-serif");
+  [1850, 1900, 1950, 2000, 2050, 2100].forEach(yr => {
+    ax.append("text").attr("x", Math.min(Wd - 2, x(yr))).attr("y", H + top + 18)
+      .attr("text-anchor", yr === 1850 ? "start" : yr === 2100 ? "end" : "middle").text(yr);
+  });
+  svg.append("line").attr("x1", x(2015)).attr("x2", x(2015)).attr("y1", 0).attr("y2", H + top + 4)
+    .attr("stroke", "#1d1f23").attr("stroke-width", 1.5).attr("stroke-dasharray", "3 3");
+  svg.append("text").attr("x", x(2015) + 6).attr("y", H + top + 18).attr("font-size", 12).attr("font-weight", 700)
+    .attr("fill", "#1d1f23").attr("font-family", "Inter, sans-serif").text("2015 · the fork");
+}
+
+// ---------- guess first: reader estimates, then sees the models ----------
+function buildGuess(late) {
+  const input = d3.select("#guess-input"), out = d3.select("#guess-value");
+  let revealedGuess = false;
+  input.on("input", () => { out.text(`${fmt(+input.property("value"))}°C`); if (revealedGuess) draw(false); });
+  d3.select("#guess-btn").on("click", () => {
+    revealedGuess = true;
+    d3.select("#guess-result").attr("hidden", null);
+    d3.select("#guess-btn").text("Try another region above, or change your guess");
+    draw(true);
+  });
+
+  const Wd = 760, H = 150, m = { l: 20, r: 20 };
+  const svg = d3.select("#guess-chart").append("svg").attr("viewBox", [0, 0, Wd, H]);
+  const x = d3.scaleLinear().domain([0, 12]).range([m.l, Wd - m.r]);
+  svg.append("g").attr("transform", `translate(0,${H - 24})`)
+    .call(d3.axisBottom(x).ticks(12).tickFormat(d => `+${d}°C`)).call(a => a.select(".domain").attr("stroke", "#bbb"))
+    .selectAll("text").attr("font-size", 11);
+  const range = svg.append("line").attr("y1", H - 80).attr("y2", H - 80).attr("stroke", "#ddd").attr("stroke-width", 6)
+    .attr("stroke-linecap", "round");
+  const marks = [
+    { k: "guess", label: "Your guess", color: "#1d1f23", dy: -1 },
+    { k: "ssp126", label: "Low path", color: colors.ssp126, dy: 1 },
+    { k: "ssp585", label: "Very high path", color: colors.ssp585, dy: 1 }
+  ];
+  const mg = svg.selectAll("g.mark").data(marks).join("g").attr("class", "mark");
+  mg.append("circle").attr("r", d => d.k === "guess" ? 7 : 9).attr("fill", d => d.k === "guess" ? "#fff" : d.color)
+    .attr("stroke", d => d.color).attr("stroke-width", d => d.k === "guess" ? 3 : 2);
+  mg.append("text").attr("class", "l1").attr("text-anchor", "middle").attr("font-size", 12).attr("font-weight", 700)
+    .attr("fill", d => d.k === "ssp585" ? textColors.ssp585 : d.color);
+
+  function value(d) {
+    if (d.k === "guess") return +input.property("value");
+    return late(state.region, d.k);
+  }
+  function draw(animate) {
+    const vals = Object.fromEntries(marks.map(d => [d.k, value(d)]));
+    range.attr("x1", x(vals.ssp126)).attr("x2", x(vals.ssp585));
+    const g = animate ? mg.attr("transform", d => `translate(${x(vals.guess)},${H - 80})`).transition().duration(900).ease(d3.easeCubicOut) : mg;
+    g.attr("transform", d => `translate(${x(vals[d.k])},${H - 80})`);
+    // labels: guess above, model answers stacked above too but offset if close
+    mg.select(".l1").attr("y", d => d.k === "guess" ? 30 : (d.k === "ssp126" ? -16 : -30))
+      .text(d => `${d.label} ${fmt(vals[d.k])}°C`);
+    const diff = vals.ssp585 - vals.guess;
+    const verdict = Math.abs(diff) < 0.5 ? "That's right on the very high path."
+      : diff > 0 ? `That's about <strong>${diff.toFixed(1)}°C lower</strong> than the models project on the very high path.`
+        : `That's about <strong>${(-diff).toFixed(1)}°C higher</strong> than the models project on the very high path.`;
+    d3.select("#guess-text").html(
+      `You guessed <strong>${fmt(vals.guess)}°C</strong> for ${pretty(state.region)}. ${verdict} ` +
+      `The models say about <strong style="color:${textColors.ssp585}">${fmt(vals.ssp585)}°C</strong> if fossil fuel use stays very high, ` +
+      `but only <strong style="color:${colors.ssp126}">${fmt(vals.ssp126)}°C</strong> if the world cuts emissions quickly. Scroll on to see why.`);
+  }
+  return { update: () => { if (revealedGuess) draw(false); } };
+}
+
+// ---------- by the numbers ----------
+function buildStats(regions, late) {
+  const hot = d3.greatest(regions, r => late(r, "ssp585"));
+  const gapOf = r => late(r, "ssp585") - late(r, "ssp126");
+  const big = d3.greatest(regions, gapOf), small = d3.least(regions, gapOf);
+  const under3 = s => regions.filter(r => late(r, s) < 3).length;
+  const cards = [
+    { num: `${fmt(late(hot, "ssp585"))}°C`, label: `${pretty(hot)} by 2081 to 2100 on the very high path`, sub: "The fastest-warming region in our data" },
+    { num: `${gapOf(big).toFixed(1)}°C`, label: `Difference between the low and very high paths in ${pretty(big)}`, sub: `Compared to ${gapOf(small).toFixed(1)}°C in ${pretty(small)}, the smallest gap` },
+    { num: `${under3("ssp126")} vs ${under3("ssp585")}`, label: "Regions that stay under +3°C on the low path vs the very high path", sub: `Out of ${regions.length} land regions` }
+  ];
+  const c = d3.select("#stats").selectAll("div").data(cards).join("div").attr("class", "stat");
+  c.append("p").attr("class", "num").text(d => d.num);
+  c.append("p").attr("class", "label").text(d => d.label);
+  c.append("p").attr("class", "sub").text(d => d.sub);
+}
 // ---------- 0. map / globe of the regions ----------
 function buildMap(regionGeo, land, rowsFor, onPick) {
   const H = 440;
@@ -308,39 +440,6 @@ function buildMap(regionGeo, land, rowsFor, onPick) {
   redraw(); recolor(false);
   return { update, reveal };
 }
-
-// ---------- 1. warming stripes (historical) ----------
-function buildStripes(rowsFor) {
-  const { g, w, h } = makeSvg("#stripes", 150, { top: 10, right: 10, bottom: 30, left: 10 });
-  const x = d3.scaleBand().domain(d3.range(1850, 2015)).range([0, w]).padding(0);
-  const color = d3.scaleDiverging(t => d3.interpolateRdBu(1 - t)).domain([-1, 0, 2.5]).clamp(true);
-  g.append("g").attr("transform", `translate(0,${h})`)
-    .call(d3.axisBottom(x).tickValues(d3.range(1860, 2015, 20)).tickSizeOuter(0));
-  const bars = g.append("g");
-
-  function update() {
-    const rows = rowsFor(state.region, "historical").filter(d => d.year <= 2014);
-    bars.selectAll("rect").data(rows, d => d.year)
-      .join(enter => enter.append("rect").attr("opacity", revealed.stripes ? 1 : 0))
-      .attr("x", d => x(d.year)).attr("width", x.bandwidth() + 0.5).attr("y", 0).attr("height", h)
-      .on("mousemove", (e, d) => showTip(e, `<strong>${d.year}</strong><br>${fmt(d.median)}°C vs 1850-1900`))
-      .on("mouseleave", hideTip)
-      .transition().duration(400).attr("fill", d => color(d.median));
-    const last = rows[rows.length - 1];
-    d3.select("#stripes-note").html(
-      `By 2014, ${pretty(state.region)} had already warmed about <strong>${fmt(last.median)}°C</strong> ` +
-      `(10-year average). Every scenario starts from here.`);
-  }
-  // fill the stripes in year by year
-  function reveal(animate) {
-    revealed.stripes = true;
-    const r = bars.selectAll("rect");
-    if (!animate) { r.attr("opacity", 1); return; }
-    r.transition("reveal").delay((d, i) => i * 9).duration(250).attr("opacity", 1);
-  }
-  return { update, reveal };
-}
-
 // ---------- 2. the fork: lines + model-range bands ----------
 // dash patterns so the paths can be told apart without relying on color
 const dashes = { historical: null, ssp126: "9 4", ssp245: "4 4", ssp370: "1.5 3", ssp585: null };
@@ -364,7 +463,7 @@ function buildFork(rowsFor, late, crossing) {
     .attr("markerWidth", 7).attr("markerHeight", 7).attr("orient", "auto")
     .append("path").attr("d", "M0,0 L10,5 L0,10 z").attr("fill", "#555");
   const clipRect = forkDefs.append("clipPath").attr("id", "fork-clip")
-    .append("rect").attr("x", 0).attr("y", -20).attr("height", h + 40).attr("width", revealed.fork ? w : 0);
+    .append("rect").attr("x", 0).attr("y", -20).attr("height", h + 40).attr("width", w);
   const plot = g.append("g").attr("clip-path", "url(#fork-clip)");
   const split = plot.append("g");
   split.append("line").attr("y1", 0).attr("y2", h).attr("stroke", "#999").attr("stroke-dasharray", "4 4");
@@ -372,8 +471,11 @@ function buildFork(rowsFor, late, crossing) {
   const dataG = plot.append("g");
   const cmpG = plot.append("g");                 // second region (compare)
   const crossG = plot.append("g");               // +2°C crossing markers
-  const bracketG = g.append("g").attr("opacity", revealed.fork ? 1 : 0);   // low vs very high gap
-  const labelG = g.append("g").attr("opacity", revealed.fork ? 1 : 0);
+  const bracketG = g.append("g");   // low vs very high gap
+  const labelG = g.append("g");
+  // story stage, set by the scroll steps: 1 past only, 2 the four paths, 3 model ranges,
+  // 4 the +2°C line and crossing years, 5 the gap, 6 everything (explore)
+  let stage = 6;
 
   const area = d3.area().x(d => x(d.year)).y0(d => y(d.low)).y1(d => y(d.high));
   const line = d3.line().x(d => x(d.year)).y(d => y(d.median));
@@ -450,7 +552,10 @@ function buildFork(rowsFor, late, crossing) {
   function styleFocus() {
     const op = k => !focus || k === focus ? 1 : 0.15;
     const many = series.length > 3;
-    dataG.selectAll(".band").attr("opacity", d => focus ? (d[0] === focus ? 0.22 : 0) : (many ? 0.08 : 0.13));
+    dataG.selectAll(".band").attr("opacity", d => {
+      if (stage < 3 && d[0] !== "historical") return 0;        // future ranges appear at step 3
+      return focus ? (d[0] === focus ? 0.22 : 0) : (many ? 0.08 : 0.13);
+    });
     dataG.selectAll(".path").attr("opacity", d => op(d[0])).attr("stroke-width", d => d[0] === focus ? 3.5 : 2);
     labelG.selectAll(".label").attr("opacity", d => op(d.k));
   }
@@ -578,6 +683,31 @@ function buildFork(rowsFor, late, crossing) {
       .attr("fill", d => textColors[d.k]).text(d => shortNames[d.k]).call(s => t(s).attr("y", d => d.y));
     styleFocus();
     zoomNote();
+    if (!stageAnimating) clipRect.attr("width", stage < 2 ? x(2015) : w);
+  }
+
+  // show or hide each layer for the current story stage
+  let stageAnimating = false;
+  function applyStage(animate) {
+    const t = s => animate ? s.transition().duration(600) : s;
+    t(labelG).attr("opacity", stage >= 2 ? 1 : 0);
+    t(ref).attr("opacity", stage >= 4 ? 1 : 0);
+    t(crossG).attr("opacity", stage >= 4 ? 1 : 0);
+    t(bracketG).attr("opacity", stage >= 5 ? 1 : 0);
+    const target = stage < 2 ? x(2015) : w;
+    if (animate) {
+      stageAnimating = true;
+      clipRect.transition("stage").duration(stage < 2 ? 700 : 2200).ease(d3.easeCubicInOut)
+        .attr("width", target).on("end interrupt", () => { stageAnimating = false; });
+    } else clipRect.attr("width", target);
+    styleFocus();
+    d3.select("#fork-tools").classed("dim", stage < 6);
+    d3.select(".graphic-card").classed("locked", stage < 6);
+  }
+  function setStage(n, animate = true) {
+    if (n === stage) return;
+    stage = n;
+    applyStage(animate);
   }
 
   // when zoomed in, say how much each path warms across the chosen years
@@ -616,19 +746,9 @@ function buildFork(rowsFor, late, crossing) {
       (cmpSeries.length ? ` For comparison, ${pretty(compare)} (blue lines) is about <strong>${fmt(late(compare, "ssp126"))}°C</strong> ` +
         `and <strong>${fmt(late(compare, "ssp585"))}°C</strong>.` : ""));
   }
-  // draw the shared past first, pause at the fork, then let the four paths branch out
-  function reveal(animate) {
-    revealed.fork = true;
-    if (!animate) { clipRect.attr("width", w); labelG.attr("opacity", 1); bracketG.attr("opacity", 1); return; }
-    clipRect.attr("width", 0)
-      .transition().duration(1400).ease(d3.easeCubicOut).attr("width", x(2015))
-      .transition().delay(300).duration(2200).ease(d3.easeCubicInOut).attr("width", w)
-      .on("end", () => { labelG.transition().duration(400).attr("opacity", 1); bracketG.transition().duration(400).attr("opacity", 1); });
-  }
-  return { update, reveal, setCompare };
-}
-
-// ---------- 3. threshold timeline: median year + range across models ----------
+  const reveal = () => {};
+  return { update, reveal, setCompare, setStage };
+}// ---------- 3. threshold timeline: median year + range across models ----------
 function buildThreshold(crossing) {
   const margin = { top: 22, right: 30, bottom: 36, left: 150 };
   const { g, w, h } = makeSvg("#threshold-chart", 240, margin);
@@ -734,7 +854,6 @@ function buildThreshold(crossing) {
   }
   return { update, reveal };
 }
-
 // ---------- 4. the choice: each region's end-of-century warming under the selected paths ----------
 function buildCost(regions, late) {
   const all = regions.map(r => {
