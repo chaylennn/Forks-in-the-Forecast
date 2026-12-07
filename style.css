@@ -499,3 +499,6 @@ select:hover { border-color: #4a5462; }
 .split-labels .hi-label { color: var(--high); text-align: right; }
 .split-labels b { font-family: var(--serif); font-size: clamp(17px, 2vw, 24px); letter-spacing: 0; text-transform: none; color: #fff; text-shadow: 0 2px 16px rgba(0,0,0,0.9); }
 @media (max-width: 880px) { .split-labels { bottom: 5%; } .split-labels b { font-size: 15px; } }
+
+.reef-intro { min-height: 100vh; }
+.reef-intro .il-inner { margin-top: -18vh; }

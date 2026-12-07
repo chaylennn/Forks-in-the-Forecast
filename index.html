@@ -7,7 +7,7 @@
   <link rel="preconnect" href="https://fonts.googleapis.com">
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
   <link href="https://fonts.googleapis.com/css2?family=Fraunces:opsz,wght@9..144,500;9..144,700&family=Inter:wght@400;500;600;700&display=swap" rel="stylesheet">
-  <link rel="stylesheet" href="style.css?v=14">
+  <link rel="stylesheet" href="style.css?v=15">
 </head>
 <body>
 
@@ -45,6 +45,16 @@
   </div>
 
   <main>
+
+    <!-- ============ REEF OPENER ============ -->
+    <section class="interlude fade reef-intro">
+      <canvas class="scene" data-scene="reef" aria-hidden="true"></canvas>
+      <div class="il-inner">
+      <p class="il-line">Every tenth of a degree shows up somewhere.</p>
+      <p class="il-line">On a reef, it shows up as <em>color draining away</em>.</p>
+      <p class="il-line sub">Coral bleaches when the water stays too warm for too long. Watch it happen, then make your own guess below.</p>
+      </div>
+    </section>
 
     <!-- ============ GUESS FIRST ============ -->
     <section class="chapter guess" id="guess">
@@ -318,6 +328,6 @@
   <div id="tooltip"></div>
 
   <script src="https://cdn.jsdelivr.net/npm/d3@7.9.0"></script>
-  <script src="main.js?v=14"></script>
+  <script src="main.js?v=15"></script>
 </body>
 </html>

@@ -1128,9 +1128,6 @@ function buildCost(regions, late) {
         c.lineTo(w, h); c.closePath(); c.fill();
         c.strokeStyle = "rgba(200,230,255,0.45)"; c.lineWidth = 1.3; c.beginPath();
         for (let x = 0; x <= w; x += 6) c.lineTo(x, level + wave(x, t, calm ? 2 : 4)); c.stroke();
-        // window reflections
-        c.fillStyle = "rgba(255,206,120,0.12)";
-        blds.forEach(b => { if (b.x % 3 < 1.5) c.fillRect(b.x + 10, level + 8 + Math.sin(t * 2 + b.x) * 2, 6, 18); });
         if (!calm) {
           if (level < ground + wallH * 1.2 && Math.random() < 30 * dt) spray.push({ x: rand(0, w), y: ground + 2, vx: rand(-20, 20), vy: rand(-90, -40), life: 1 });
           c.fillStyle = "rgba(220,240,255,0.7)";
@@ -1201,70 +1198,135 @@ function buildCost(regions, late) {
       };
     },
 
-    // icebergs with lit and shaded faces; melting ones drift, shrink and drip
+    // glacier wall + faceted icebergs; in the melting version chunks calve off and bergs crack and split apart
     ice(w, h, opts = {}) {
       const melt = opts.melt !== false, sea = h * 0.74;
-      const shelf = []; for (let x = -20; x <= w + 40; x += rand(30, 70)) shelf.push([x, sea - h * rand(0.06, 0.12)]);
+      // glacier wall in the back
+      const wallTop = []; for (let x = -20; x <= w + 40; x += rand(18, 40)) wallTop.push([x, sea - h * rand(0.13, 0.17)]);
+      const crev = d3.range(Math.round(w / 22)).map(() => { const x = rand(0, w); return { x, y0: rand(0, 0.3), y1: rand(0.45, 1), jx: rand(-4, 4) }; });
+      const wallY = x => { for (let i = 1; i < wallTop.length; i++) if (wallTop[i][0] >= x) { const [x0, y0] = wallTop[i - 1], [x1, y1] = wallTop[i]; return y0 + (y1 - y0) * (x - x0) / (x1 - x0); } return sea - h * 0.15; };
       const makeBerg = x => {
-        const W = rand(110, 200), n = 6, top = [];
-        for (let i = 1; i < n; i++) top.push([-W / 2 + (W * i) / n + rand(-8, 8), -W * rand(0.18, 0.42)]);
-        const peak = top.reduce((a, b) => (b[1] < a[1] ? b : a));
-        return { x, W, top, peak, ph: rand(0, TAU), v: rand(10, 18) };
+        const W = rand(150, 240), n = 7, top = [];
+        for (let i = 1; i < n; i++) top.push([-W / 2 + (W * i) / n + rand(-7, 7), -W * rand(0.16, 0.42)]);
+        const peak = top.reduce((p, q) => (q[1] < p[1] ? q : p));
+        // a jagged crack from the top to the waterline, roughly through the middle
+        const cx0 = rand(-W * 0.12, W * 0.12), crack = [];
+        const all = [[-W / 2, 0], ...top, [W / 2, 0]];
+        let yTop = -W * 0.2;
+        for (let i = 1; i < all.length; i++) if (all[i][0] >= cx0) { const [x0, y0] = all[i - 1], [x1, y1] = all[i]; yTop = y0 + (y1 - y0) * (cx0 - x0) / (x1 - x0) + 3; break; }
+        for (let k = 0; k <= 6; k++) crack.push([cx0 + (k ? rand(-W * 0.05, W * 0.05) : 0), yTop + (k / 6) * (-yTop - 1)]);
+        const crevs = d3.range(3).map(() => { const tx = rand(-W * 0.35, W * 0.35); return [tx, rand(0.2, 0.6)]; });
+        return { x, W, top, peak, crack, crevs, ph: rand(0, TAU), v: rand(10, 16) };
       };
-      const bergs = d3.range(4).map(i => makeBerg((i + 0.5) * (w + 200) / 4 - 100));
-      const drips = [], ripples = [];
+      const bergs = d3.range(3).map(i => makeBerg((i + 0.5) * (w + 260) / 3 - 130));
+      const drips = [], ripples = [], chunks = [];
+      let nextCalve = 1.5;
+
+      function body(c, b, t) {
+        const half = b.W / 2, pts = [[-half, 0], ...b.top, [half, 0]];
+        // underwater mass
+        c.beginPath(); c.moveTo(-half * 1.15, 0); b.top.forEach(([x, y]) => c.lineTo(x * 1.25, -y * 1.6)); c.lineTo(half * 1.15, 0); c.closePath();
+        c.fillStyle = "rgba(120,200,230,0.18)"; c.fill();
+        // base body
+        c.beginPath(); pts.forEach(([x, y], i) => i ? c.lineTo(x, y) : c.moveTo(x, y)); c.closePath();
+        const bg = c.createLinearGradient(0, b.peak[1], 0, 0);
+        bg.addColorStop(0, "rgba(246,252,255,0.98)"); bg.addColorStop(1, "rgba(170,212,238,0.96)");
+        c.fillStyle = bg; c.fill();
+        // facets: each strip under a top edge is shaded by which way it faces
+        for (let i = 0; i < pts.length - 1; i++) {
+          const [x0, y0] = pts[i], [x1, y1] = pts[i + 1], slope = (y1 - y0) / Math.max(1, x1 - x0);
+          c.beginPath(); c.moveTo(x0, y0); c.lineTo(x1, y1); c.lineTo(x1 - (x1 - x0) * 0.15, 0); c.lineTo(x0 + (x1 - x0) * 0.1, 0); c.closePath();
+          c.fillStyle = slope > 0 ? `rgba(60,120,175,${Math.min(0.45, 0.12 + slope * 0.35)})` : `rgba(255,255,255,${Math.min(0.35, -slope * 0.3)})`;
+          c.fill();
+        }
+        // blue crevasses
+        c.strokeStyle = "rgba(60,130,190,0.55)"; c.lineWidth = 1.2;
+        b.crevs.forEach(([tx, len]) => { const ty = d3.min(b.top, p => Math.abs(p[0] - tx) < b.W * 0.12 ? p[1] : 0) * 0.85; c.beginPath(); c.moveTo(tx, ty); c.lineTo(tx + 3, ty * (1 - len)); c.lineTo(tx - 2, ty * (1 - len * 1.4)); c.stroke(); });
+        // snow rim and waterline foam
+        c.strokeStyle = "rgba(255,255,255,0.95)"; c.lineWidth = 1.8;
+        c.beginPath(); pts.slice(0, -1).forEach(([x, y], i) => i ? c.lineTo(x, y) : c.moveTo(x, y)); c.stroke();
+        c.strokeStyle = "rgba(230,245,255,0.7)"; c.lineWidth = 2;
+        c.beginPath(); c.moveTo(-half, -1); c.lineTo(half, -1); c.stroke();
+      }
+
       return (c, t, dt) => {
         const sky = c.createLinearGradient(0, 0, 0, sea);
         sky.addColorStop(0, "rgba(80,140,190,0.1)"); sky.addColorStop(1, "rgba(140,200,235,0.3)");
         c.fillStyle = sky; c.fillRect(0, 0, w, sea);
-        c.beginPath(); c.moveTo(-20, sea); shelf.forEach(([x, y]) => c.lineTo(x, y)); c.lineTo(w + 40, sea); c.closePath();
-        c.fillStyle = "rgba(200,228,245,0.45)"; c.fill();
-        c.strokeStyle = "rgba(110,160,200,0.45)"; c.lineWidth = 1; c.beginPath();
-        shelf.forEach(([x, y]) => { c.moveTo(x, y + 2); c.lineTo(x + 4, sea); }); c.stroke();
+        // glacier wall
+        c.beginPath(); c.moveTo(-20, sea); wallTop.forEach(([x, y]) => c.lineTo(x, y)); c.lineTo(w + 40, sea); c.closePath();
+        const wg = c.createLinearGradient(0, sea - h * 0.17, 0, sea);
+        wg.addColorStop(0, "rgba(225,242,252,0.6)"); wg.addColorStop(1, "rgba(110,170,215,0.55)");
+        c.fillStyle = wg; c.fill();
+        c.strokeStyle = "rgba(255,255,255,0.6)"; c.lineWidth = 1.2; c.beginPath(); wallTop.forEach(([x, y], i) => i ? c.lineTo(x, y) : c.moveTo(x, y)); c.stroke();
+        c.strokeStyle = "rgba(55,115,170,0.45)"; c.lineWidth = 1;
+        crev.forEach(cv => { const yt = wallY(cv.x), H = sea - yt; c.beginPath(); c.moveTo(cv.x, yt + H * cv.y0); c.lineTo(cv.x + cv.jx, yt + H * (cv.y0 + cv.y1) / 2); c.lineTo(cv.x, yt + H * cv.y1); c.stroke(); });
+        // calving chunks fall off the wall
+        if (melt) {
+          nextCalve -= dt;
+          if (nextCalve <= 0) {
+            nextCalve = rand(2.5, 4.5);
+            const x = rand(w * 0.05, w * 0.95), yt = wallY(x), cw = rand(16, 30);
+            chunks.push({ x, y: yt + 4, w: cw, h: rand(18, 34), vy: 0, rot: 0, vr: rand(-1.2, 1.2) });
+          }
+          for (let i = chunks.length - 1; i >= 0; i--) {
+            const k = chunks[i]; k.vy += 220 * dt; k.y += k.vy * dt; k.rot += k.vr * dt;
+            if (k.y > sea) {
+              for (let j = 0; j < 14; j++) drips.push({ x: k.x + rand(-k.w, k.w) * 0.5, y: sea - 2, vy: rand(-140, -60), vx: rand(-40, 40) });
+              ripples.push({ x: k.x, r: 2, big: true }); chunks.splice(i, 1); continue;
+            }
+            c.save(); c.translate(k.x, k.y); c.rotate(k.rot);
+            c.fillStyle = "rgba(230,245,255,0.95)"; c.fillRect(-k.w / 2, -k.h / 2, k.w, k.h);
+            c.fillStyle = "rgba(70,130,185,0.4)"; c.fillRect(k.w * 0.1, -k.h / 2, k.w * 0.4, k.h);
+            c.restore();
+          }
+        }
         const sg = c.createLinearGradient(0, sea, 0, h);
         sg.addColorStop(0, "rgba(40,100,150,0.85)"); sg.addColorStop(1, "rgba(10,35,60,0.95)");
         c.fillStyle = sg; c.fillRect(0, sea, w, h - sea);
         bergs.forEach((b, i) => {
-          if (melt) { b.x -= b.v * dt; if (b.x < -b.W) bergs[i] = b = makeBerg(w + b.W); }
-          const s = melt ? 0.35 + 0.65 * clamp01((b.x + b.W) / (w + b.W * 2)) : 1;
-          const bob = Math.sin(t * 0.9 + b.ph) * 2, half = b.W / 2;
+          if (melt) { b.x -= b.v * dt; if (b.x < -b.W * 1.3) bergs[i] = b = makeBerg(w + b.W); }
+          const s = melt ? 0.4 + 0.6 * clamp01((b.x + b.W) / (w + b.W * 2)) : 1;
+          const bob = Math.sin(t * 0.9 + b.ph) * 2;
           c.save(); c.translate(b.x, sea + bob); c.scale(s, s);
-          c.beginPath(); c.moveTo(-half * 1.15, 0);
-          b.top.forEach(([x, y]) => c.lineTo(x * 1.25, -y * 1.6)); c.lineTo(half * 1.15, 0); c.closePath();
-          c.fillStyle = "rgba(120,200,230,0.18)"; c.fill();
-          c.beginPath(); c.moveTo(-half, 0); b.top.forEach(([x, y]) => c.lineTo(x, y)); c.lineTo(half, 0); c.closePath();
-          const bg = c.createLinearGradient(0, b.peak[1], 0, 0);
-          bg.addColorStop(0, "rgba(246,252,255,0.98)"); bg.addColorStop(1, "rgba(175,215,240,0.95)");
-          c.fillStyle = bg; c.fill();
-          c.beginPath(); c.moveTo(b.peak[0], b.peak[1]);
-          b.top.filter(([x]) => x > b.peak[0]).forEach(([x, y]) => c.lineTo(x, y));
-          c.lineTo(half, 0); c.lineTo(b.peak[0] + b.W * 0.05, 0); c.closePath();
-          c.fillStyle = "rgba(70,130,180,0.42)"; c.fill();
-          c.strokeStyle = "rgba(90,150,195,0.5)"; c.lineWidth = 1;
-          c.beginPath(); b.top.forEach(([x, y], k) => { if (k % 2) { c.moveTo(x, y); c.lineTo(x + 6, 0); } }); c.stroke();
-          c.strokeStyle = "rgba(255,255,255,0.95)"; c.lineWidth = 1.6;
-          c.beginPath(); c.moveTo(-half, 0); b.top.forEach(([x, y]) => c.lineTo(x, y)); c.stroke();
-          if (melt) {
-            c.strokeStyle = "rgba(200,235,255,0.6)"; c.lineWidth = 1.2;
-            b.top.forEach(([x, y], k) => { const len = (-y) * (0.3 + 0.3 * Math.sin(t * 2 + k + b.ph)); c.beginPath(); c.moveTo(x, y * 0.6); c.lineTo(x, y * 0.6 + len * 0.6); c.stroke(); });
+          const crackShow = melt ? clamp01((0.97 - s) / 0.12) : 0, split = melt ? ease((0.84 - s) / 0.2) : 0;
+          if (split <= 0) {
+            body(c, b, t);
+            if (crackShow > 0) {   // crack spreads down from the top
+              const n = Math.max(1, Math.round(crackShow * (b.crack.length - 1)));
+              c.strokeStyle = "rgba(25,70,120,0.85)"; c.lineWidth = 1.6;
+              c.beginPath(); b.crack.slice(0, n + 1).forEach(([x, y], k) => k ? c.lineTo(x, y) : c.moveTo(x, y)); c.stroke();
+            }
+          } else {
+            const gap = split * b.W * 0.26, tilt = split * 0.2;
+            [-1, 1].forEach(side => {
+              c.save();
+              c.beginPath(); c.moveTo(side * b.W * 2, -b.W * 2); c.lineTo(b.crack[0][0], -b.W * 2);
+              b.crack.forEach(([x, y]) => c.lineTo(x, y)); c.lineTo(b.crack[b.crack.length - 1][0], b.W * 2); c.lineTo(side * b.W * 2, b.W * 2); c.closePath(); c.clip();
+              c.translate(side * gap, split * 3); c.rotate(side * tilt);
+              body(c, b, t);
+              c.strokeStyle = "rgba(120,185,230,0.9)"; c.lineWidth = 2;   // freshly exposed blue ice along the break
+              c.beginPath(); b.crack.forEach(([x, y], k) => k ? c.lineTo(x, y) : c.moveTo(x, y)); c.stroke();
+              c.restore();
+            });
           }
           c.restore();
-          if (melt && Math.random() < 3 * dt) drips.push({ x: b.x + rand(-half, half) * s, y: sea - rand(4, 30) * s, vy: 0 });
+          if (melt && Math.random() < 3 * dt) drips.push({ x: b.x + rand(-b.W / 2, b.W / 2) * s, y: sea - rand(4, 30) * s, vy: 0, vx: 0 });
         });
         c.strokeStyle = "rgba(200,235,255,0.5)"; c.lineWidth = 1.2; c.beginPath();
         for (let x = 0; x <= w; x += 6) c.lineTo(x, sea + Math.sin(x * 0.03 + t * 1.2) * 1.5);
         c.stroke();
         c.fillStyle = "rgba(210,240,255,0.9)";
         for (let i = drips.length - 1; i >= 0; i--) {
-          const d = drips[i]; d.vy += 300 * dt; d.y += d.vy * dt;
-          if (d.y >= sea) { ripples.push({ x: d.x, r: 1 }); drips.splice(i, 1); continue; }
+          const d = drips[i]; d.vy += 300 * dt; d.y += d.vy * dt; d.x += (d.vx || 0) * dt;
+          if (d.y >= sea && d.vy > 0) { if (Math.random() < 0.5) ripples.push({ x: d.x, r: 1 }); drips.splice(i, 1); continue; }
           c.beginPath(); c.arc(d.x, d.y, 1.6, 0, TAU); c.fill();
         }
         c.lineWidth = 1;
         for (let i = ripples.length - 1; i >= 0; i--) {
-          const r = ripples[i]; r.r += 18 * dt;
-          if (r.r > 14) { ripples.splice(i, 1); continue; }
-          c.strokeStyle = `rgba(200,235,255,${0.6 * (1 - r.r / 14)})`;
+          const r = ripples[i], max = r.big ? 40 : 14; r.r += (r.big ? 30 : 18) * dt;
+          if (r.r > max) { ripples.splice(i, 1); continue; }
+          c.strokeStyle = `rgba(200,235,255,${0.6 * (1 - r.r / max)})`;
           c.beginPath(); c.ellipse(r.x, sea + 2, r.r, r.r * 0.3, 0, 0, TAU); c.stroke();
         }
       };
@@ -1284,53 +1346,37 @@ function buildCost(regions, late) {
       else { dirt.addColorStop(0, "rgba(150,100,62,1)"); dirt.addColorStop(1, "rgba(72,42,24,1)"); }
       g.fillStyle = dirt; g.fillRect(0, horizon, w, h - horizon);
       if (!calm) {
-        // cracked mud: irregular Voronoi cells (flattened for perspective), gaps between them = cracks
-        g.fillStyle = "rgba(34,18,9,1)"; g.fillRect(0, horizon + 2, w, h);
-        const SQ = 2.4, depth = h - horizon;
-        const pts = d3.range(Math.round(w * 0.32)).map(() => [rand(-20, w + 20), (horizon + depth * Math.pow(Math.random(), 1.7)) * SQ]);
-        const vor = d3.Delaunay.from(pts).voronoi([-20, (horizon + 2) * SQ, w + 20, h * SQ + 20]);
-        for (const poly of vor.cellPolygons()) {
-          const P = poly.map(([x, y]) => [x, y / SQ]);
-          const cx = d3.mean(P, p => p[0]), cy = d3.mean(P, p => p[1]);
-          const near = clamp01((cy - horizon) / depth), gap = 0.6 + near * 2.2;
-          g.fillStyle = `hsl(${rand(22, 30)},${rand(36, 48)}%,${rand(24, 34) - near * 6}%)`;
-          g.beginPath();
-          P.forEach(([x, y], i) => { const dx = x - cx, dy = y - cy, d = Math.hypot(dx, dy) || 1, k = Math.max(0, 1 - gap / d); i ? g.lineTo(cx + dx * k, cy + dy * k) : g.moveTo(cx + dx * k, cy + dy * k); });
-          g.closePath(); g.fill();
-          // curled, sun-lit upper rim of each mud plate
-          g.strokeStyle = "rgba(255,215,160,0.14)"; g.lineWidth = 1; g.beginPath();
-          P.filter(([, y]) => y < cy).forEach(([x, y], i) => { const dx = x - cx, dy = y - cy, d = Math.hypot(dx, dy) || 1, k = Math.max(0, 1 - (gap + 1) / d); i ? g.lineTo(cx + dx * k, cy + dy * k) : g.moveTo(cx + dx * k, cy + dy * k); });
-          g.stroke();
-        }
-        // shading patches and speckle texture
-        for (let i = 0; i < 26; i++) {
-          const px = rand(0, w), py = rand(horizon, h), r = rand(40, 140);
+        // soft shading patches
+        for (let i = 0; i < 22; i++) {
+          const px = rand(0, w), py = rand(horizon, h), r = rand(60, 180);
           const sh = g.createRadialGradient(px, py, 0, px, py, r);
-          sh.addColorStop(0, Math.random() < 0.5 ? "rgba(30,15,5,0.25)" : "rgba(255,210,150,0.08)"); sh.addColorStop(1, "rgba(0,0,0,0)");
+          sh.addColorStop(0, Math.random() < 0.55 ? "rgba(40,20,8,0.22)" : "rgba(255,210,150,0.07)"); sh.addColorStop(1, "rgba(0,0,0,0)");
           g.fillStyle = sh; g.fillRect(px - r, py - r, r * 2, r * 2);
         }
+        // a few barely-there cracks
+        g.strokeStyle = "rgba(35,18,8,0.28)"; g.lineWidth = 1;
+        for (let i = 0; i < Math.round(w / 120); i++) {
+          let x = rand(0, w), y = rand(horizon + 15, h - 10);
+          g.beginPath(); g.moveTo(x, y);
+          for (let k = 0; k < 5; k++) { x += rand(-28, 28); y += rand(-6, 8); g.lineTo(x, y); }
+          g.stroke();
+        }
       }
-      for (let i = 0; i < w * 1.6; i++) {
+      for (let i = 0; i < w * 0.8; i++) {
         const py = rand(horizon, h);
-        g.fillStyle = Math.random() < 0.5 ? "rgba(255,230,190,0.12)" : "rgba(20,10,5,0.2)";
+        g.fillStyle = Math.random() < 0.5 ? "rgba(255,230,190,0.08)" : "rgba(20,10,5,0.14)";
         g.fillRect(rand(0, w), py, 1 + (py - horizon) / h * 2, 1);
       }
-      // pebbles / flowers, dry tufts / grass clumps, a lone tree
-      for (let i = 0; i < 40; i++) {
+      if (calm) for (let i = 0; i < 40; i++) {
         const px = rand(0, w), py = rand(horizon + 8, h), s = 1 + (py - horizon) / (h - horizon) * 3;
-        if (calm) { g.fillStyle = ["#ffd166", "#ff8fab", "#ffffff", "#c3a6ff"][i % 4]; g.beginPath(); g.arc(px, py, s * 0.9, 0, TAU); g.fill(); }
-        else {
-          g.fillStyle = "rgba(110,95,80,1)"; g.beginPath(); g.ellipse(px, py, s * 1.6, s, 0, 0, TAU); g.fill();
-          g.fillStyle = "rgba(200,180,150,0.6)"; g.beginPath(); g.ellipse(px - s * 0.4, py - s * 0.3, s * 0.6, s * 0.3, 0, 0, TAU); g.fill();
-        }
+        g.fillStyle = ["#ffd166", "#ff8fab", "#ffffff", "#c3a6ff"][i % 4]; g.beginPath(); g.arc(px, py, s * 0.9, 0, TAU); g.fill();
       }
       if (!calm) {
-        g.strokeStyle = "rgba(170,140,90,0.85)"; g.lineWidth = 1.2;
-        for (let i = 0; i < 28; i++) {
-          const px = rand(0, w), py = rand(horizon + 10, h), s = 4 + (py - horizon) / (h - horizon) * 14;
-          for (let k = 0; k < 6; k++) { const a = -Math.PI / 2 + rand(-0.9, 0.9); g.beginPath(); g.moveTo(px, py); g.lineTo(px + Math.cos(a) * s, py + Math.sin(a) * s); g.stroke(); }
+        g.strokeStyle = "rgba(170,140,90,0.7)"; g.lineWidth = 1.1;
+        for (let i = 0; i < 10; i++) {
+          const px = rand(0, w), py = rand(horizon + 10, h), s = 4 + (py - horizon) / (h - horizon) * 12;
+          for (let k = 0; k < 5; k++) { const an = -Math.PI / 2 + rand(-0.9, 0.9); g.beginPath(); g.moveTo(px, py); g.lineTo(px + Math.cos(an) * s, py + Math.sin(an) * s); g.stroke(); }
         }
-        // dead tree
         const tree = (x, y, len, ang, wd, d) => {
           const x2 = x + Math.cos(ang) * len, y2 = y + Math.sin(ang) * len;
           g.strokeStyle = "rgba(40,24,14,1)"; g.lineWidth = wd; g.lineCap = "round";
@@ -1363,6 +1409,15 @@ function buildCost(regions, late) {
         glow.addColorStop(0, calm ? "rgba(255,240,190,0.4)" : "rgba(255,200,110,0.55)"); glow.addColorStop(1, "rgba(0,0,0,0)");
         c.fillStyle = glow; c.fillRect(0, 0, w, h);
         c.fillStyle = calm ? "rgba(255,245,210,0.55)" : "rgba(255,215,140,0.6)"; c.beginPath(); c.arc(sx, sy, SR, 0, TAU); c.fill();
+        if (!calm) {
+          c.strokeStyle = "rgba(255,190,120,0.13)"; c.lineWidth = 2;
+          for (let k = 0; k < 7; k++) {
+            const y0 = h * 0.4 + k * h * 0.045 - ((t * 12) % (h * 0.045));
+            c.beginPath();
+            for (let x = 0; x <= w; x += 10) c.lineTo(x, y0 + Math.sin(x * 0.03 + t * 2 + k) * 3);
+            c.stroke();
+          }
+        }
         c.drawImage(bg, 0, 0, w, h);
         if (calm) {
           c.strokeStyle = "rgba(90,170,90,0.8)"; c.lineWidth = 1.2; c.beginPath();
