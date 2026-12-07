@@ -1109,7 +1109,7 @@ function buildCost(regions, late) {
           const g = c.createRadialGradient(lx, ground - 36, 0, lx, ground - 36, 26); g.addColorStop(0, "rgba(255,214,140,0.25)"); g.addColorStop(1, "rgba(255,214,140,0)");
           c.fillStyle = g; c.fillRect(lx - 26, ground - 62, 52, 52);
         });
-        const rise = calm ? 0 : story(t, P);
+        const rise = calm ? 0 : opts.once ? ease(t / opts.once) : story(t, P);
         const level = base - rise * (base - top);
         // old sea-level line + tide gauge
         if (!calm) {
@@ -1220,7 +1220,7 @@ function buildCost(regions, late) {
       };
       const bergs = d3.range(3).map(i => makeBerg((i + 0.5) * (w + 260) / 3 - 130));
       const drips = [], ripples = [], chunks = [];
-      let nextCalve = 1.5;
+      let nextCalve = opts.once ? 0.3 : 1.5;
 
       function body(c, b, t) {
         const half = b.W / 2, pts = [[-half, 0], ...b.top, [half, 0]];
@@ -1265,7 +1265,7 @@ function buildCost(regions, late) {
         if (melt) {
           nextCalve -= dt;
           if (nextCalve <= 0) {
-            nextCalve = rand(2.5, 4.5);
+            nextCalve = opts.once ? rand(0.5, 1) : rand(2.5, 4.5);
             const x = rand(w * 0.05, w * 0.95), yt = wallY(x), cw = rand(16, 30);
             chunks.push({ x, y: yt + 4, w: cw, h: rand(18, 34), vy: 0, rot: 0, vr: rand(-1.2, 1.2) });
           }
@@ -1285,8 +1285,8 @@ function buildCost(regions, late) {
         sg.addColorStop(0, "rgba(40,100,150,0.85)"); sg.addColorStop(1, "rgba(10,35,60,0.95)");
         c.fillStyle = sg; c.fillRect(0, sea, w, h - sea);
         bergs.forEach((b, i) => {
-          if (melt) { b.x -= b.v * dt; if (b.x < -b.W * 1.3) bergs[i] = b = makeBerg(w + b.W); }
-          const s = melt ? 0.4 + 0.6 * clamp01((b.x + b.W) / (w + b.W * 2)) : 1;
+          if (melt && !opts.once) { b.x -= b.v * dt; if (b.x < -b.W * 1.3) bergs[i] = b = makeBerg(w + b.W); }
+          const s = !melt ? 1 : opts.once ? 1 - 0.6 * ease(t / opts.once - i * 0.08) : 0.4 + 0.6 * clamp01((b.x + b.W) / (w + b.W * 2));
           const bob = Math.sin(t * 0.9 + b.ph) * 2;
           c.save(); c.translate(b.x, sea + bob); c.scale(s, s);
           const crackShow = melt ? clamp01((0.97 - s) / 0.12) : 0, split = melt ? ease((0.84 - s) / 0.2) : 0;
@@ -1452,6 +1452,7 @@ function buildCost(regions, late) {
     // coral reef with fish; in the warming version the coral bleaches and the fish disappear
     reef(w, h, opts = {}) {
       const bleachOn = !opts.calm, P = opts.period || 16, floor = h * 0.86;
+      const sandY = x => floor + Math.sin(x * 0.01) * 6;
       const healthy = ["#ff6f61", "#ff9e4a", "#c86bfa", "#ffd166", "#f06292", "#4dd0e1", "#7ee081"];
       const pale = "#ece7dd";
       const corals = d3.range(Math.round(w / 55)).map(i => {
@@ -1471,7 +1472,7 @@ function buildCost(regions, late) {
       const fish = d3.range(26).map(i => ({ x: rand(0, w), y: rand(h * 0.3, floor - 30), v: rand(30, 70) * (Math.random() < 0.5 ? -1 : 1), s: rand(6, 13), col: healthy[i % healthy.length], ph: rand(0, TAU), rank: Math.random() }));
       const bubbles = d3.range(30).map(() => ({ x: rand(0, w), y: rand(0, h), r: rand(1, 3), v: rand(20, 50) }));
       return (c, t, dt) => {
-        const b = bleachOn ? story(t, P) : 0;
+        const b = !bleachOn ? 0 : opts.once ? ease(t / opts.once) : story(t, P);
         const water = c.createLinearGradient(0, 0, 0, h);
         water.addColorStop(0, "rgba(40,160,200,0.35)"); water.addColorStop(1, "rgba(10,50,90,0.55)");
         c.fillStyle = water; c.fillRect(0, 0, w, h);
@@ -1489,13 +1490,13 @@ function buildCost(regions, late) {
         for (let x = 0; x <= w; x += 12) c.lineTo(x, floor + Math.sin(x * 0.01) * 6); c.lineTo(w, h); c.closePath(); c.fill();
         weeds.forEach(wd => {
           c.strokeStyle = d3.interpolateRgb("rgba(60,170,90,0.85)", "rgba(120,110,80,0.7)")(b); c.lineWidth = 4; c.lineCap = "round";
-          c.beginPath(); c.moveTo(wd.x, floor + 4);
-          for (let k = 1; k <= 6; k++) c.lineTo(wd.x + Math.sin(t * 1.2 + wd.ph + k * 0.6) * k * 3, floor + 4 - wd.len * k / 6);
+          c.beginPath(); c.moveTo(wd.x, sandY(wd.x) + 4);
+          for (let k = 1; k <= 6; k++) c.lineTo(wd.x + Math.sin(t * 1.2 + wd.ph + k * 0.6) * k * 3, sandY(wd.x) + 4 - wd.len * k / 6);
           c.stroke();
         });
         corals.forEach(cr => {
           const col = d3.interpolateRgb(cr.col, pale)(clamp01(b * 1.15 - cr.ph * 0.02));
-          c.save(); c.translate(cr.x, floor + 4); c.fillStyle = col; c.strokeStyle = col; c.lineCap = "round";
+          c.save(); c.translate(cr.x, sandY(cr.x) + 5); c.fillStyle = col; c.strokeStyle = col; c.lineCap = "round";
           if (cr.type === "branch") cr.segs.forEach(([x0, y0, x1, y1, wd]) => { c.lineWidth = wd; c.beginPath(); c.moveTo(x0, y0); c.lineTo(x1, y1); c.stroke(); });
           else if (cr.type === "fan") {
             c.lineWidth = 1.4;
@@ -1536,10 +1537,10 @@ function buildCost(regions, late) {
   // "Same past, very different futures": left = low path, right = very high path, cycling pairs
   const PAIRS = [
     { left: ["forest", { shrink: false }], right: ["fire"], key: "fire", lo: "Forests stay standing", hi: "Forests burn" },
-    { left: ["ice", { melt: false }], right: ["ice"], key: "ice", lo: "Ice holds", hi: "Ice melts away" },
+    { left: ["ice", { melt: false }], right: ["ice", { once: 2.6 }], key: "ice", lo: "Ice holds", hi: "Ice melts away" },
     { left: ["heat", { calm: true }], right: ["heat"], key: "heat", lo: "Fields stay green", hi: "Land dries out" },
-    { left: ["flood", { calm: true }], right: ["flood", { period: 6 }], key: "flood", lo: "Coasts stay dry", hi: "Seas rise into towns" },
-    { left: ["reef", { calm: true }], right: ["reef", { period: 6 }], key: "reef", lo: "Reefs stay alive", hi: "Reefs bleach and empty" }
+    { left: ["flood", { calm: true }], right: ["flood", { once: 2.4 }], key: "flood", lo: "Coasts stay dry", hi: "Seas rise into towns" },
+    { left: ["reef", { calm: true }], right: ["reef", { once: 2.2 }], key: "reef", lo: "Reefs stay alive", hi: "Reefs bleach and empty" }
   ];
   const SPLIT_STEP = 4.5;   // seconds per pair (the hero uses 6.5)
   function makeSplit(w, h) {
