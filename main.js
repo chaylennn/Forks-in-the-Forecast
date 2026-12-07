@@ -961,124 +961,288 @@ function buildCost(regions, late) {
 }
 
 // ---------- animated climate scenes behind the text-only sections ----------
-// Plain canvas drawing (no plotting library). Each scene only animates while it is on screen.
+// Plain canvas drawing (no plotting library). Each scene only animates while it is on screen,
+// and the site's highlight colors follow whichever scene is in view.
 (function () {
   const TAU = Math.PI * 2;
   const rand = (a, b) => a + Math.random() * (b - a);
+  const clamp01 = v => Math.max(0, Math.min(1, v));
+  const ease = p => p * p * (3 - 2 * p);
 
-  // ---- individual scenes: make(w, h) returns draw(ctx, t, w, h) ----
+  // ---------- color palettes, one per scene ----------
+  const palettes = {
+    fire:   { a: "#ff6b4a", g1: "#fdae61", g2: "#e5394f" },
+    flood:  { a: "#58b7ff", g1: "#a6dcff", g2: "#2f7fe0" },
+    forest: { a: "#5fd38d", g1: "#c8f08e", g2: "#2fa86a" },
+    ice:    { a: "#8fdcff", g1: "#eaf8ff", g2: "#62b3ee" },
+    heat:   { a: "#ffb347", g1: "#ffe08a", g2: "#ff7a3d" }
+  };
+  let currentPalette = null;
+  function setPalette(key) {
+    if (!palettes[key] || key === currentPalette) return;
+    currentPalette = key;
+    const p = palettes[key], s = document.documentElement.style;
+    s.setProperty("--accent", p.a); s.setProperty("--g1", p.g1); s.setProperty("--g2", p.g2);
+  }
+
+  // ---------- shared drawing helpers ----------
+  // a wide pine: three stacked triangles plus a short trunk, drawn with its base at (0, 0)
+  function pine(c, hgt, wd, sway, fill, trunk) {
+    if (trunk) { c.fillStyle = trunk; c.fillRect(-wd * 0.06, -hgt * 0.1, wd * 0.12, hgt * 0.1); }
+    c.fillStyle = fill; c.beginPath();
+    for (let k = 0; k < 3; k++) {
+      const y0 = -hgt * (0.08 + k * 0.27), y1 = -hgt * (0.5 + k * 0.25), half = wd * (1 - k * 0.24) / 2;
+      c.moveTo(-half, y0); c.lineTo(sway * (k + 1) / 3, y1); c.lineTo(half, y0); c.closePath();
+    }
+    c.fill();
+  }
+  function makeTrees(w, n, hMin, hMax) {
+    return d3.range(n).map(i => {
+      const hgt = rand(hMin, hMax);
+      return { x: (i + rand(0.1, 0.9)) * w / n, hgt, wd: hgt * rand(0.52, 0.66), ph: rand(0, TAU), th: rand(0.06, 0.7), dir: Math.random() < 0.5 ? -1 : 1 };
+    });
+  }
+  function flame(c, x, base, fw, fh, t, s) {
+    const H = fh * (0.82 + 0.12 * Math.sin(t * 9 + s) + 0.08 * Math.sin(t * 17 + s * 2.3));
+    const sway = Math.sin(t * 3.2 + s) * fw * 0.3;
+    const g = c.createLinearGradient(0, base, 0, base - H);
+    g.addColorStop(0, "rgba(255,210,120,0.85)"); g.addColorStop(0.3, "rgba(255,140,40,0.75)");
+    g.addColorStop(0.7, "rgba(220,55,25,0.45)"); g.addColorStop(1, "rgba(160,20,10,0)");
+    c.fillStyle = g; c.beginPath();
+    c.moveTo(x - fw / 2, base);
+    c.bezierCurveTo(x - fw * 0.65, base - H * 0.45, x + sway - fw * 0.2, base - H * 0.72, x + sway, base - H);
+    c.bezierCurveTo(x + sway + fw * 0.2, base - H * 0.72, x + fw * 0.65, base - H * 0.45, x + fw / 2, base);
+    c.fill();
+  }
+
+  // ---------- scenes: make(w, h, opts) returns draw(ctx, t, dt) ----------
   const scenes = {
+    // burning forest: charred pines, flames, smoke, embers
     fire(w, h) {
-      const embers = d3.range(Math.round(w / 9)).map(() => newEmber(true));
-      function newEmber(anywhere) {
-        return { x: rand(0, w), y: anywhere ? rand(h * 0.2, h) : h + rand(0, 40), r: rand(0.8, 2.6),
-          vy: rand(25, 70), sway: rand(0.5, 2), ph: rand(0, TAU), hue: rand(14, 42) };
-      }
+      const ground = h * 0.9;
+      const back = makeTrees(w, Math.round(w / 34), h * 0.14, h * 0.22);
+      const front = makeTrees(w, Math.round(w / 55), h * 0.18, h * 0.3);
+      const flames = front.flatMap(tr => [
+        { x: tr.x, fw: tr.wd * 0.9, fh: tr.hgt * rand(0.8, 1.25), s: rand(0, 99) },
+        { x: tr.x + rand(-20, 20), fw: tr.wd * 0.5, fh: tr.hgt * rand(0.4, 0.7), s: rand(0, 99) }
+      ]);
+      const smoke = d3.range(26).map(() => ({ x: rand(0, w), y: rand(h * 0.1, ground), r: rand(30, 90), vy: rand(12, 26), a: rand(0.05, 0.11) }));
+      const embers = d3.range(Math.round(w / 10)).map(() => ({ x: rand(0, w), y: rand(0, h), r: rand(0.8, 2.4), vy: rand(30, 80), ph: rand(0, TAU), hue: rand(14, 45) }));
       return (c, t, dt) => {
-        const g = c.createRadialGradient(w * 0.5, h * 1.15, 10, w * 0.5, h * 1.15, h * 1.1);
-        g.addColorStop(0, "rgba(255,120,40,0.55)"); g.addColorStop(0.45, "rgba(200,40,30,0.22)"); g.addColorStop(1, "rgba(0,0,0,0)");
-        c.fillStyle = g; c.fillRect(0, 0, w, h);
-        // three layers of flame tongues
-        [[0.30, "rgba(150,20,30,0.55)", 1.0], [0.22, "rgba(235,80,35,0.55)", 1.5], [0.14, "rgba(255,170,70,0.6)", 2.1]].forEach(([hh, col, sp], k) => {
-          c.beginPath(); c.moveTo(0, h);
-          for (let x = 0; x <= w; x += 8) {
-            const n = Math.sin(x * 0.018 + t * sp + k) * 0.5 + Math.sin(x * 0.047 - t * sp * 1.7) * 0.35 + Math.sin(x * 0.11 + t * 3.1 + k * 2) * 0.15;
-            c.lineTo(x, h - h * hh * (0.55 + 0.45 * Math.abs(n)));
-          }
-          c.lineTo(w, h); c.closePath(); c.fillStyle = col; c.fill();
+        const sky = c.createLinearGradient(0, 0, 0, h);
+        sky.addColorStop(0, "rgba(60,15,10,0.15)"); sky.addColorStop(0.6, "rgba(170,50,20,0.35)"); sky.addColorStop(1, "rgba(255,120,40,0.55)");
+        c.fillStyle = sky; c.fillRect(0, 0, w, h);
+        smoke.forEach(s => {
+          s.y -= s.vy * dt; s.x += 8 * dt; s.r += 4 * dt;
+          if (s.y + s.r < 0) { s.y = ground; s.x = rand(0, w); s.r = rand(30, 60); }
+          const g = c.createRadialGradient(s.x, s.y, 0, s.x, s.y, s.r);
+          g.addColorStop(0, `rgba(70,55,55,${s.a})`); g.addColorStop(1, "rgba(70,55,55,0)");
+          c.fillStyle = g; c.beginPath(); c.arc(s.x, s.y, s.r, 0, TAU); c.fill();
         });
+        back.forEach(tr => { c.save(); c.translate(tr.x, ground - 4); pine(c, tr.hgt, tr.wd, 0, "rgba(90,25,15,0.85)"); c.restore(); });
+        front.forEach(tr => { c.save(); c.translate(tr.x, ground); pine(c, tr.hgt, tr.wd, Math.sin(t * 2 + tr.ph) * 2, "rgba(18,8,6,0.97)", "rgba(18,8,6,1)"); c.restore(); });
+        flames.forEach(f => flame(c, f.x, ground, f.fw, f.fh, t, f.s));
         c.globalCompositeOperation = "lighter";
-        embers.forEach((e, i) => {
-          e.y -= e.vy * dt; e.x += Math.sin(t * e.sway + e.ph) * 0.6;
-          if (e.y < -10) embers[i] = newEmber(false);
-          const a = 0.35 + 0.45 * Math.abs(Math.sin(t * 4 + e.ph));
-          c.fillStyle = `hsla(${e.hue},100%,62%,${a * Math.min(1, e.y / (h * 0.5))})`;
+        const gl = c.createLinearGradient(0, ground - h * 0.25, 0, ground);
+        gl.addColorStop(0, "rgba(255,110,30,0)"); gl.addColorStop(1, "rgba(255,110,30,0.18)");
+        c.fillStyle = gl; c.fillRect(0, ground - h * 0.25, w, h * 0.25);
+        embers.forEach(e => {
+          e.y -= e.vy * dt; e.x += Math.sin(t * 1.5 + e.ph) * 0.7 + 10 * dt;
+          if (e.y < -10) { e.y = ground; e.x = rand(0, w); }
+          c.fillStyle = `hsla(${e.hue},100%,62%,${0.35 + 0.5 * Math.abs(Math.sin(t * 5 + e.ph))})`;
           c.beginPath(); c.arc(e.x, e.y, e.r, 0, TAU); c.fill();
         });
         c.globalCompositeOperation = "source-over";
+        c.fillStyle = "rgba(15,6,4,0.95)"; c.fillRect(0, ground, w, h - ground);
       };
     },
 
-    flood(w, h) {
-      const drops = d3.range(Math.round(w / 6)).map(() => ({ x: rand(0, w * 1.2), y: rand(-h, h), l: rand(10, 24), v: rand(500, 800) }));
+    // a small town; in the flood version the water climbs up the houses
+    flood(w, h, opts = {}) {
+      const calm = !!opts.calm, ground = h * 0.84;
+      const blds = []; let x = -10;
+      while (x < w + 10) {
+        const house = Math.random() < 0.6, bw = house ? rand(48, 70) : rand(40, 64), bh = house ? rand(36, 54) : rand(70, 140);
+        const wins = [];
+        for (let wy = 10; wy < bh - 12; wy += 16) for (let wx = 8; wx < bw - 10; wx += 14) if (Math.random() < 0.45) wins.push([wx, wy]);
+        blds.push({ x, bw, bh, house, wins, roof: rand(16, 26) }); x += bw + rand(4, 22);
+      }
+      const trees = d3.range(Math.round(w / 120)).map(() => ({ x: rand(0, w), r: rand(10, 16) }));
+      const drops = d3.range(Math.round(w / 4)).map(() => ({ x: rand(0, w * 1.2), y: rand(-h, h), l: rand(12, 26), v: rand(600, 900) }));
+      const debris = d3.range(7).map(() => ({ x: rand(0, w), s: rand(6, 16), ph: rand(0, TAU), v: rand(10, 25) }));
+      const clouds = d3.range(7).map(() => ({ x: rand(-100, w), y: rand(-20, h * 0.18), r: rand(80, 160), v: rand(4, 10) }));
       return (c, t, dt) => {
-        const g = c.createLinearGradient(0, 0, 0, h);
-        g.addColorStop(0, "rgba(40,70,110,0.25)"); g.addColorStop(1, "rgba(20,60,110,0.45)");
-        c.fillStyle = g; c.fillRect(0, 0, w, h);
-        c.strokeStyle = "rgba(170,200,240,0.35)"; c.lineWidth = 1; c.beginPath();
-        drops.forEach(d => {
-          d.y += d.v * dt; d.x -= d.v * dt * 0.18;
-          if (d.y > h) { d.y = rand(-60, 0); d.x = rand(0, w * 1.2); }
-          c.moveTo(d.x, d.y); c.lineTo(d.x + d.l * 0.18, d.y - d.l);
+        const sky = c.createLinearGradient(0, 0, 0, h);
+        sky.addColorStop(0, calm ? "rgba(40,70,110,0.15)" : "rgba(30,45,70,0.35)"); sky.addColorStop(1, calm ? "rgba(60,110,160,0.25)" : "rgba(30,70,110,0.35)");
+        c.fillStyle = sky; c.fillRect(0, 0, w, h);
+        if (!calm) {
+          clouds.forEach(cl => {
+            cl.x += cl.v * dt; if (cl.x - cl.r > w) cl.x = -cl.r;
+            const g = c.createRadialGradient(cl.x, cl.y, 0, cl.x, cl.y, cl.r);
+            g.addColorStop(0, "rgba(90,105,125,0.35)"); g.addColorStop(1, "rgba(90,105,125,0)");
+            c.fillStyle = g; c.beginPath(); c.arc(cl.x, cl.y, cl.r, 0, TAU); c.fill();
+          });
+          const flash = Math.max(0, Math.sin(t * 0.9) ** 40 - 0.2);   // occasional lightning
+          if (flash > 0) { c.fillStyle = `rgba(200,220,255,${flash * 0.25})`; c.fillRect(0, 0, w, h); }
+        }
+        // town
+        blds.forEach(b => {
+          const top = ground - b.bh;
+          c.fillStyle = "rgba(24,31,44,0.98)";
+          c.fillRect(b.x, top, b.bw, b.bh);
+          if (b.house) { c.beginPath(); c.moveTo(b.x - 4, top); c.lineTo(b.x + b.bw / 2, top - b.roof); c.lineTo(b.x + b.bw + 4, top); c.fill(); }
+          c.fillStyle = "rgba(255,206,120,0.85)";
+          b.wins.forEach(([wx, wy]) => c.fillRect(b.x + wx, top + wy, 6, 8));
         });
+        trees.forEach(tr => { c.fillStyle = "rgba(20,40,34,0.98)"; c.beginPath(); c.arc(tr.x, ground - tr.r * 1.6, tr.r, 0, TAU); c.fill(); c.fillRect(tr.x - 2, ground - tr.r, 4, tr.r); });
+        // water level: calm stays in the river, flood climbs over the town and back
+        const rise = calm ? 0 : ease(0.5 - 0.5 * Math.cos(t * 0.32));
+        const level = calm ? h * 0.9 : ground - h * 0.02 - rise * h * 0.12;
+        const water = c.createLinearGradient(0, level, 0, h);
+        water.addColorStop(0, calm ? "rgba(70,130,180,0.7)" : "rgba(70,120,150,0.78)"); water.addColorStop(1, "rgba(15,40,70,0.95)");
+        c.fillStyle = water; c.beginPath(); c.moveTo(0, h);
+        for (let x = 0; x <= w; x += 6) c.lineTo(x, level + Math.sin(x * 0.02 + t * 1.6) * (calm ? 2 : 5) + Math.sin(x * 0.05 - t * 2.3) * (calm ? 1 : 3));
+        c.lineTo(w, h); c.closePath(); c.fill();
+        c.strokeStyle = "rgba(190,225,255,0.35)"; c.lineWidth = 1.2; c.beginPath();
+        for (let x = 0; x <= w; x += 6) c.lineTo(x, level + Math.sin(x * 0.02 + t * 1.6) * (calm ? 2 : 5) + Math.sin(x * 0.05 - t * 2.3) * (calm ? 1 : 3));
         c.stroke();
-        const level = 0.24 + 0.04 * Math.sin(t * 0.25);   // water slowly rising and falling
-        [["rgba(40,110,170,0.45)", 0, 1], ["rgba(60,140,200,0.4)", 1.3, 1.4], ["rgba(120,190,230,0.35)", 2.6, 1.9]].forEach(([col, ph, sp], k) => {
-          c.beginPath(); c.moveTo(0, h);
-          for (let x = 0; x <= w; x += 6)
-            c.lineTo(x, h - h * (level - k * 0.05) + Math.sin(x * 0.012 + t * sp + ph) * 10 + Math.sin(x * 0.031 - t * sp) * 5);
-          c.lineTo(w, h); c.closePath(); c.fillStyle = col; c.fill();
-        });
+        if (!calm) {
+          c.fillStyle = "rgba(60,45,35,0.9)";
+          debris.forEach(d => { d.x += d.v * dt; if (d.x > w + 20) d.x = -20; const y = level + Math.sin(t * 2 + d.ph) * 3 - 3;
+            c.save(); c.translate(d.x, y); c.rotate(Math.sin(t + d.ph) * 0.2); c.fillRect(-d.s / 2, -3, d.s, 5); c.restore(); });
+          c.strokeStyle = "rgba(170,200,240,0.35)"; c.lineWidth = 1; c.beginPath();
+          drops.forEach(d => {
+            d.y += d.v * dt; d.x -= d.v * dt * 0.2;
+            if (d.y > level) { d.y = rand(-60, 0); d.x = rand(0, w * 1.2); }
+            c.moveTo(d.x, d.y); c.lineTo(d.x + d.l * 0.2, d.y - d.l);
+          });
+          c.stroke();
+        }
       };
     },
 
-    forest(w, h) {
-      const layers = [0.55, 0.75, 1].map((depth, k) => d3.range(Math.round(w / (60 - k * 14))).map(() => ({
-        x: rand(-30, w + 30), hgt: h * rand(0.22, 0.42) * depth, wd: rand(26, 46) * depth, ph: rand(0, TAU)
-      })).sort((a, b) => a.x - b.x));
-      const cols = ["rgba(60,130,95,0.55)", "rgba(40,105,75,0.8)", "rgba(20,62,45,1)"];
-      const flies = d3.range(40).map(() => ({ x: rand(0, w), y: rand(h * 0.35, h), ph: rand(0, TAU), s: rand(0.3, 0.9) }));
+    // pine forest; by default trees are cut down one by one, leaving stumps, then it regrows
+    forest(w, h, opts = {}) {
+      const shrink = opts.shrink !== false, ground = h * 0.92;
+      const layers = [
+        { trees: makeTrees(w, Math.round(w / 46), h * 0.16, h * 0.24), col: "rgba(60,130,95,0.6)", y: ground - 10 },
+        { trees: makeTrees(w, Math.round(w / 52), h * 0.22, h * 0.32), col: "rgba(38,100,70,0.88)", y: ground - 4 },
+        { trees: makeTrees(w, Math.round(w / 64), h * 0.28, h * 0.4), col: "rgba(18,58,42,1)", y: ground }
+      ];
+      const flies = d3.range(36).map(() => ({ x: rand(0, w), y: rand(h * 0.35, ground), ph: rand(0, TAU), s: rand(0.3, 0.9) }));
+      const PERIOD = 18;
       return (c, t) => {
-        const g = c.createLinearGradient(0, 0, 0, h);
-        g.addColorStop(0, "rgba(20,50,45,0.15)"); g.addColorStop(1, "rgba(40,110,80,0.35)");
-        c.fillStyle = g; c.fillRect(0, 0, w, h);
-        layers.forEach((trees, k) => {
-          c.fillStyle = cols[k];
-          const base = h * 0.95 - k * 6;
-          trees.forEach(tr => {
-            const sway = Math.sin(t * 0.8 + tr.ph) * 3 * (k + 1) / 3;
-            c.beginPath();
-            for (let tier = 0; tier < 3; tier++) {   // a pine is three stacked triangles
-              const y0 = base - tr.hgt * (tier * 0.28), y1 = base - tr.hgt * (0.45 + tier * 0.28), half = tr.wd * (1 - tier * 0.25) / 2;
-              c.moveTo(tr.x - half, y0); c.lineTo(tr.x + sway * (tier + 1) / 3, y1); c.lineTo(tr.x + half, y0);
-            }
-            c.fill();
-          });
-        });
+        const sky = c.createLinearGradient(0, 0, 0, h);
+        sky.addColorStop(0, "rgba(20,50,45,0.15)"); sky.addColorStop(1, "rgba(40,110,80,0.35)");
+        c.fillStyle = sky; c.fillRect(0, 0, w, h);
+        const p = shrink ? (t / PERIOD) % 1 : 0;
+        let standing = 0, total = 0;
+        layers.forEach(L => L.trees.forEach(tr => {
+          total++;
+          const sway = Math.sin(t * 0.8 + tr.ph) * 2.5;
+          c.save(); c.translate(tr.x, L.y);
+          if (!shrink || p < tr.th) { pine(c, tr.hgt, tr.wd, sway, L.col, "rgba(60,40,25,0.9)"); standing++; }
+          else if (p < tr.th + 0.04) {                       // falling over
+            const f = ease((p - tr.th) / 0.04);
+            c.globalAlpha *= 1 - f * 0.8; c.rotate(tr.dir * f * Math.PI / 2.2);
+            pine(c, tr.hgt, tr.wd, 0, L.col, "rgba(60,40,25,0.9)");
+          } else if (p > 0.86) {                              // regrowing
+            const g = ease((p - 0.86) / 0.14); c.scale(g, g);
+            pine(c, tr.hgt, tr.wd, sway, L.col, "rgba(60,40,25,0.9)");
+          } else {                                            // stump
+            c.fillStyle = "rgba(110,75,45,0.9)"; c.fillRect(-tr.wd * 0.07, -7, tr.wd * 0.14, 7);
+            c.fillStyle = "rgba(170,130,90,0.9)"; c.fillRect(-tr.wd * 0.07, -8, tr.wd * 0.14, 2);
+          }
+          c.restore();
+        }));
+        c.fillStyle = "rgba(20,40,28,1)"; c.fillRect(0, ground, w, h - ground);
+        const alive = standing / total;
         c.globalCompositeOperation = "lighter";
-        flies.forEach(f => {
+        flies.forEach((f, i) => {
+          if (i / flies.length > alive + 0.1) return;          // fewer fireflies as the forest thins
           const x = f.x + Math.sin(t * f.s + f.ph) * 30, y = f.y + Math.cos(t * f.s * 1.3 + f.ph) * 20;
-          const a = 0.25 + 0.5 * Math.max(0, Math.sin(t * 1.5 + f.ph));
-          c.fillStyle = `rgba(190,255,150,${a})`; c.beginPath(); c.arc(x, y, 1.8, 0, TAU); c.fill();
+          c.fillStyle = `rgba(190,255,150,${0.25 + 0.5 * Math.max(0, Math.sin(t * 1.5 + f.ph))})`;
+          c.beginPath(); c.arc(x, y, 1.8, 0, TAU); c.fill();
         });
         c.globalCompositeOperation = "source-over";
       };
     },
 
-    ice(w, h) {
-      const flakes = d3.range(Math.round(w / 8)).map(() => ({ x: rand(0, w), y: rand(0, h), r: rand(0.6, 2.2), v: rand(18, 45), ph: rand(0, TAU) }));
-      // jagged ice shelf, generated once
-      const shelf = [];
-      for (let x = -10; x <= w + 20; x += rand(20, 60)) shelf.push([x, h * rand(0.68, 0.78)]);
+    // icebergs with lit and shaded faces; melting ones drift, shrink and drip
+    ice(w, h, opts = {}) {
+      const melt = opts.melt !== false, sea = h * 0.74;
+      const shelf = []; for (let x = -20; x <= w + 40; x += rand(30, 70)) shelf.push([x, sea - h * rand(0.06, 0.12)]);
+      const makeBerg = x => {
+        const W = rand(110, 200), n = 6, top = [];
+        for (let i = 1; i < n; i++) top.push([-W / 2 + (W * i) / n + rand(-8, 8), -W * rand(0.18, 0.42)]);
+        const peak = top.reduce((a, b) => (b[1] < a[1] ? b : a));
+        return { x, W, top, peak, ph: rand(0, TAU), v: rand(10, 18) };
+      };
+      const bergs = d3.range(4).map(i => makeBerg((i + 0.5) * (w + 200) / 4 - 100));
+      const drips = [], ripples = [];
       return (c, t, dt) => {
-        const g = c.createLinearGradient(0, 0, 0, h);
-        g.addColorStop(0, "rgba(90,150,200,0.12)"); g.addColorStop(1, "rgba(120,190,230,0.3)");
-        c.fillStyle = g; c.fillRect(0, 0, w, h);
-        c.beginPath(); c.moveTo(-10, h);
-        shelf.forEach(([x, y]) => c.lineTo(x, y)); c.lineTo(w + 20, h); c.closePath();
-        const sg = c.createLinearGradient(0, h * 0.68, 0, h);
-        sg.addColorStop(0, "rgba(220,240,255,0.55)"); sg.addColorStop(1, "rgba(120,180,220,0.25)");
-        c.fillStyle = sg; c.fill();
-        // meltwater along the bottom
-        c.beginPath(); c.moveTo(0, h);
-        for (let x = 0; x <= w; x += 6) c.lineTo(x, h * 0.9 + Math.sin(x * 0.02 + t) * 4);
-        c.lineTo(w, h); c.closePath(); c.fillStyle = "rgba(40,100,160,0.55)"; c.fill();
-        c.fillStyle = "rgba(235,245,255,0.75)";
-        flakes.forEach(f => {
-          f.y += f.v * dt; f.x += Math.sin(t + f.ph) * 0.3;
-          if (f.y > h) { f.y = -5; f.x = rand(0, w); }
-          c.beginPath(); c.arc(f.x, f.y, f.r, 0, TAU); c.fill();
+        const sky = c.createLinearGradient(0, 0, 0, sea);
+        sky.addColorStop(0, "rgba(80,140,190,0.1)"); sky.addColorStop(1, "rgba(140,200,235,0.3)");
+        c.fillStyle = sky; c.fillRect(0, 0, w, sea);
+        // distant ice shelf with crevasse lines
+        c.beginPath(); c.moveTo(-20, sea); shelf.forEach(([x, y]) => c.lineTo(x, y)); c.lineTo(w + 40, sea); c.closePath();
+        c.fillStyle = "rgba(200,228,245,0.45)"; c.fill();
+        c.strokeStyle = "rgba(110,160,200,0.45)"; c.lineWidth = 1; c.beginPath();
+        shelf.forEach(([x, y]) => { c.moveTo(x, y + 2); c.lineTo(x + 4, sea); }); c.stroke();
+        // sea
+        const sg = c.createLinearGradient(0, sea, 0, h);
+        sg.addColorStop(0, "rgba(40,100,150,0.85)"); sg.addColorStop(1, "rgba(10,35,60,0.95)");
+        c.fillStyle = sg; c.fillRect(0, sea, w, h - sea);
+        bergs.forEach((b, i) => {
+          if (melt) { b.x -= b.v * dt; if (b.x < -b.W) bergs[i] = b = makeBerg(w + b.W); }
+          const s = melt ? 0.35 + 0.65 * clamp01((b.x + b.W) / (w + b.W * 2)) : 1;   // smaller as it drifts and melts
+          const bob = Math.sin(t * 0.9 + b.ph) * 2;
+          c.save(); c.translate(b.x, sea + bob); c.scale(s, s);
+          const half = b.W / 2;
+          // underwater part
+          c.beginPath(); c.moveTo(-half * 1.15, 0);
+          b.top.forEach(([x, y]) => c.lineTo(x * 1.25, -y * 1.6)); c.lineTo(half * 1.15, 0); c.closePath();
+          c.fillStyle = "rgba(120,200,230,0.18)"; c.fill();
+          // above water: lit body
+          c.beginPath(); c.moveTo(-half, 0); b.top.forEach(([x, y]) => c.lineTo(x, y)); c.lineTo(half, 0); c.closePath();
+          const bg = c.createLinearGradient(0, b.peak[1], 0, 0);
+          bg.addColorStop(0, "rgba(246,252,255,0.98)"); bg.addColorStop(1, "rgba(175,215,240,0.95)");
+          c.fillStyle = bg; c.fill();
+          // shaded right face
+          c.beginPath(); c.moveTo(b.peak[0], b.peak[1]);
+          b.top.filter(([x]) => x > b.peak[0]).forEach(([x, y]) => c.lineTo(x, y));
+          c.lineTo(half, 0); c.lineTo(b.peak[0] + b.W * 0.05, 0); c.closePath();
+          c.fillStyle = "rgba(70,130,180,0.42)"; c.fill();
+          // facet lines + bright rim
+          c.strokeStyle = "rgba(90,150,195,0.5)"; c.lineWidth = 1;
+          c.beginPath(); b.top.forEach(([x, y], k) => { if (k % 2) { c.moveTo(x, y); c.lineTo(x + 6, 0); } }); c.stroke();
+          c.strokeStyle = "rgba(255,255,255,0.95)"; c.lineWidth = 1.6;
+          c.beginPath(); c.moveTo(-half, 0); b.top.forEach(([x, y]) => c.lineTo(x, y)); c.stroke();
+          // meltwater streaks
+          if (melt) {
+            c.strokeStyle = "rgba(200,235,255,0.6)"; c.lineWidth = 1.2;
+            b.top.forEach(([x, y], k) => { const len = (-y) * (0.3 + 0.3 * Math.sin(t * 2 + k + b.ph)); c.beginPath(); c.moveTo(x, y * 0.6); c.lineTo(x, y * 0.6 + len * 0.6); c.stroke(); });
+          }
+          c.restore();
+          if (melt && Math.random() < 3 * dt) drips.push({ x: b.x + rand(-half, half) * s, y: sea - rand(4, 30) * s, vy: 0 });
         });
+        // water line on top of the bergs
+        c.strokeStyle = "rgba(200,235,255,0.5)"; c.lineWidth = 1.2; c.beginPath();
+        for (let x = 0; x <= w; x += 6) c.lineTo(x, sea + Math.sin(x * 0.03 + t * 1.2) * 1.5);
+        c.stroke();
+        c.fillStyle = "rgba(210,240,255,0.9)";
+        for (let i = drips.length - 1; i >= 0; i--) {
+          const d = drips[i]; d.vy += 300 * dt; d.y += d.vy * dt;
+          if (d.y >= sea) { ripples.push({ x: d.x, r: 1 }); drips.splice(i, 1); continue; }
+          c.beginPath(); c.arc(d.x, d.y, 1.6, 0, TAU); c.fill();
+        }
+        c.lineWidth = 1;
+        for (let i = ripples.length - 1; i >= 0; i--) {
+          const r = ripples[i]; r.r += 18 * dt;
+          if (r.r > 14) { ripples.splice(i, 1); continue; }
+          c.strokeStyle = `rgba(200,235,255,${0.6 * (1 - r.r / 14)})`;
+          c.beginPath(); c.ellipse(r.x, sea + 2, r.r, r.r * 0.3, 0, 0, TAU); c.stroke();
+        }
       };
     },
 
@@ -1091,11 +1255,10 @@ function buildCost(regions, late) {
       const dust = d3.range(60).map(() => ({ x: rand(0, w), y: rand(h * 0.4, h * 0.85), v: rand(10, 35), r: rand(0.6, 1.8) }));
       return (c, t, dt) => {
         const sx = w * 0.9, sy = h * 0.2, R = Math.min(w, h) * 0.07;
-        const glow = c.createRadialGradient(sx, sy, R * 0.2, sx, sy, R * 4);
-        glow.addColorStop(0, "rgba(255,200,110,0.55)"); glow.addColorStop(0.3, "rgba(255,130,60,0.18)"); glow.addColorStop(1, "rgba(0,0,0,0)");
+        const glow = c.createRadialGradient(sx, sy, R * 0.2, sx, sy, R * 5);
+        glow.addColorStop(0, "rgba(255,200,110,0.5)"); glow.addColorStop(0.3, "rgba(255,130,60,0.16)"); glow.addColorStop(1, "rgba(0,0,0,0)");
         c.fillStyle = glow; c.fillRect(0, 0, w, h);
         c.fillStyle = "rgba(255,210,130,0.45)"; c.beginPath(); c.arc(sx, sy, R * (1 + 0.02 * Math.sin(t * 2)), 0, TAU); c.fill();
-        // heat shimmer lines
         c.strokeStyle = "rgba(255,190,120,0.12)"; c.lineWidth = 2;
         for (let k = 0; k < 7; k++) {
           const y0 = h * 0.45 + k * h * 0.05 - ((t * 12) % (h * 0.05));
@@ -1111,22 +1274,35 @@ function buildCost(regions, late) {
         c.fillStyle = "rgba(230,180,130,0.4)";
         dust.forEach(d => { d.x += d.v * dt; if (d.x > w) d.x = 0; c.beginPath(); c.arc(d.x, d.y + Math.sin(t + d.x * 0.01) * 4, d.r, 0, TAU); c.fill(); });
       };
-    },
-
-    // left half calm forest, right half wildfire, blended in the middle
-    split(w, h) {
-      const left = scenes.forest(w, h), right = scenes.fire(w, h);
-      return (c, t, dt) => {
-        c.save(); c.beginPath(); c.rect(0, 0, w / 2, h); c.clip(); left(c, t, dt); c.restore();
-        c.save(); c.beginPath(); c.rect(w / 2, 0, w / 2, h); c.clip(); right(c, t, dt); c.restore();
-        const m = c.createLinearGradient(w * 0.4, 0, w * 0.6, 0);
-        m.addColorStop(0, "rgba(12,15,20,0)"); m.addColorStop(0.5, "rgba(12,15,20,0.85)"); m.addColorStop(1, "rgba(12,15,20,0)");
-        c.fillStyle = m; c.fillRect(w * 0.4, 0, w * 0.2, h);
-      };
     }
   };
 
-  // ---- one canvas = one running scene ----
+  // "Same past, very different futures": left = low path, right = very high path, cycling pairs
+  const PAIRS = [
+    { left: ["forest", { shrink: false }], right: ["fire"], key: "fire", lo: "Forests stay standing", hi: "Forests burn" },
+    { left: ["ice", { melt: false }], right: ["ice"], key: "ice", lo: "Ice holds", hi: "Ice melts away" },
+    { left: ["flood", { calm: true }], right: ["flood"], key: "flood", lo: "Towns stay dry", hi: "Towns flood" }
+  ];
+  const SPLIT_STEP = 4.5;   // seconds per pair (hero uses 6.5)
+  function makeSplit(w, h) {
+    const made = PAIRS.map(p => ({ L: scenes[p.left[0]](w, h, p.left[1]), R: scenes[p.right[0]](w, h, p.right[1]) }));
+    return (c, t, dt) => {
+      const idx = Math.floor(t / SPLIT_STEP) % PAIRS.length, prev = (idx + PAIRS.length - 1) % PAIRS.length;
+      const a = clamp01((t % SPLIT_STEP) / 1.1);
+      [[prev, 1 - a], [idx, a]].forEach(([k, alpha]) => {
+        if (alpha <= 0.01) return;
+        c.save(); c.globalAlpha = alpha;
+        c.save(); c.beginPath(); c.rect(0, 0, w / 2, h); c.clip(); made[k].L(c, t, dt); c.restore();
+        c.save(); c.beginPath(); c.rect(w / 2, 0, w / 2, h); c.clip(); made[k].R(c, t, dt); c.restore();
+        c.restore();
+      });
+      const m = c.createLinearGradient(w * 0.42, 0, w * 0.58, 0);
+      m.addColorStop(0, "rgba(12,15,20,0)"); m.addColorStop(0.5, "rgba(12,15,20,0.9)"); m.addColorStop(1, "rgba(12,15,20,0)");
+      c.fillStyle = m; c.fillRect(w * 0.42, 0, w * 0.16, h);
+    };
+  }
+
+  // ---------- mounting ----------
   const live = new Set();
   function mount(canvas) {
     const kind = canvas.dataset.scene;
@@ -1138,7 +1314,7 @@ function buildCost(regions, late) {
       item.w = r.width; item.h = r.height;
       canvas.width = r.width * dpr; canvas.height = r.height * dpr;
       ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
-      item.draw = scenes[kind](item.w, item.h);
+      item.draw = kind === "split" ? makeSplit(item.w, item.h) : scenes[kind](item.w, item.h);
       if (reduceMotion) { ctx.clearRect(0, 0, item.w, item.h); item.draw(ctx, 2, 0); }
     };
     size();
@@ -1149,26 +1325,52 @@ function buildCost(regions, late) {
     live.add(item);
     return item;
   }
-
   document.querySelectorAll("canvas.scene").forEach(mount);
 
-  // hero: cross-fade through the scenes
+  // ---------- hero cycling ----------
   const heroItems = [...live].filter(i => i.canvas.closest(".hero-scenes"));
   const labels = [...document.querySelectorAll(".scene-label span")];
+  let heroK = 0;
   if (heroItems.length) {
-    let k = 0;
     const show = i => {
-      heroItems.forEach((it, j) => { it.canvas.classList.toggle("on", j === i); });
+      heroItems.forEach((it, j) => it.canvas.classList.toggle("on", j === i));
       labels.forEach((el, j) => el.classList.toggle("on", j === i));
     };
     heroItems.forEach(it => { it.active = false; });
     show(0); heroItems[0].active = true;
     if (!reduceMotion) setInterval(() => {
-      const prev = heroItems[k]; k = (k + 1) % heroItems.length;
-      heroItems[k].active = true; show(k);
-      setTimeout(() => { prev.active = false; }, 1800);   // keep the old one moving while it fades out
+      const prev = heroItems[heroK]; heroK = (heroK + 1) % heroItems.length;
+      heroItems[heroK].active = true; show(heroK);
+      setTimeout(() => { prev.active = false; }, 1800);
+      pickPalette();
     }, 6500);
   }
+
+  // ---------- split labels ----------
+  const splitLo = document.querySelector(".split-labels .lo-label b"), splitHi = document.querySelector(".split-labels .hi-label b");
+  let lastPair = -1;
+
+  // ---------- palette follows the section most in view ----------
+  const owners = new Map();
+  const hero = document.querySelector(".hero");
+  const keyFor = el => {
+    if (el === hero) return heroItems.length ? heroItems[heroK].kind : "fire";
+    const k = el.querySelector("canvas.scene").dataset.scene;
+    return k === "split" ? PAIRS[Math.floor(performance.now() / 1000 / SPLIT_STEP) % PAIRS.length].key : k;
+  };
+  let owner = hero;
+  function pickPalette() {
+    let best = null, bestR = 0.3;
+    owners.forEach((r, el) => { if (r > bestR) { best = el; bestR = r; } });
+    if (best) owner = best;
+    setPalette(keyFor(owner));
+  }
+  if ("IntersectionObserver" in window) {
+    const io = new IntersectionObserver(es => { es.forEach(e => owners.set(e.target, e.intersectionRatio)); pickPalette(); },
+      { threshold: [0, 0.15, 0.3, 0.45, 0.6, 0.75, 0.9] });
+    [hero, ...document.querySelectorAll(".interlude")].forEach(el => el && io.observe(el));
+  }
+  setPalette("fire");
 
   if (reduceMotion) return;
   let last = performance.now();
@@ -1180,6 +1382,12 @@ function buildCost(regions, late) {
       it.ctx.clearRect(0, 0, it.w, it.h);
       it.draw(it.ctx, t, dt);
     });
+    const pair = Math.floor(t / SPLIT_STEP) % PAIRS.length;
+    if (pair !== lastPair) {
+      lastPair = pair;
+      if (splitLo) { splitLo.textContent = PAIRS[pair].lo; splitHi.textContent = PAIRS[pair].hi; }
+      if (owner && owner !== hero && owner.querySelector("canvas[data-scene=split]")) setPalette(PAIRS[pair].key);
+    }
     requestAnimationFrame(frame);
   }
   requestAnimationFrame(frame);

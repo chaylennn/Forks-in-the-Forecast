@@ -7,7 +7,7 @@
   <link rel="preconnect" href="https://fonts.googleapis.com">
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
   <link href="https://fonts.googleapis.com/css2?family=Fraunces:opsz,wght@9..144,500;9..144,700&family=Inter:wght@400;500;600;700&display=swap" rel="stylesheet">
-  <link rel="stylesheet" href="style.css?v=12">
+  <link rel="stylesheet" href="style.css?v=13">
 </head>
 <body>
 
@@ -31,7 +31,7 @@
       </p>
       <p class="byline">Chaylen Nguyen-Tran, Jeffrey Kang, Peter Little, Jayleen Shang</p>
     </div>
-    <p class="scene-label" aria-hidden="true"><span>Wildfire</span><span>Flooding</span><span>Forests</span><span>Melting ice</span><span>Heat and drought</span></p>
+    <p class="scene-label" aria-hidden="true"><span>Wildfire</span><span>Flooding</span><span>Disappearing forests</span><span>Melting ice</span><span>Heat and drought</span></p>
     <a class="scroll-cue" href="#guess">Scroll to begin <span class="line" aria-hidden="true"></span></a>
   </header>
 
@@ -250,6 +250,10 @@
     
     <section class="interlude fade">
       <canvas class="scene" data-scene="split" aria-hidden="true"></canvas>
+      <div class="split-labels" aria-hidden="true">
+        <span class="lo-label">Low emissions<b>Forests stay standing</b></span>
+        <span class="hi-label">Very high emissions<b>Forests burn</b></span>
+      </div>
       <div class="il-inner">
       <svg class="fork-art" viewBox="0 0 200 170" aria-hidden="true">
         <path class="trunk" pathLength="1" d="M100 4 V78"/>
@@ -313,6 +317,6 @@
   <div id="tooltip"></div>
 
   <script src="https://cdn.jsdelivr.net/npm/d3@7.9.0"></script>
-  <script src="main.js?v=12"></script>
+  <script src="main.js?v=13"></script>
 </body>
 </html>
