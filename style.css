@@ -339,3 +339,141 @@ footer { max-width: 980px; margin: 40px auto 0; padding: 28px 20px 60px; font-si
   .hero::before, .scroll-cue .line { animation: none; }
   html { scroll-behavior: auto; }
 }
+
+/* =====================================================================
+   v12: roomier controls + animated climate scenes
+   ===================================================================== */
+
+/* hero spacing: keep "scroll to begin" clear of the byline */
+.hero { padding: 96px 20px 150px; }
+.scroll-cue { bottom: 34px; }
+.scene-label {
+  position: absolute; right: max(20px, calc((100% - 1180px) / 2)); bottom: 40px; margin: 0;
+  font-size: 11px; font-weight: 700; letter-spacing: 0.18em; text-transform: uppercase; color: var(--muted);
+  display: grid;
+}
+.scene-label span { grid-area: 1 / 1; opacity: 0; transition: opacity 1.2s ease; text-align: right; }
+.scene-label span.on { opacity: 0.85; }
+.scene-label span::before { content: "● "; color: var(--accent); }
+
+/* scene canvases */
+.hero-scenes { position: absolute; inset: 0; z-index: -1; }
+.hero-scenes canvas { position: absolute; inset: 0; width: 100%; height: 100%; opacity: 0; transition: opacity 1.8s ease; }
+.hero-scenes canvas.on { opacity: 0.75; }
+.hero-scenes::after {   /* darken behind the headline so it stays readable */
+  content: ""; position: absolute; inset: 0;
+  background: linear-gradient(90deg, rgba(12,15,20,0.92) 0%, rgba(12,15,20,0.6) 50%, rgba(12,15,20,0.15) 100%),
+              linear-gradient(180deg, rgba(12,15,20,0.6) 0%, transparent 30%);
+}
+.hero::before { opacity: 0.6; }
+
+.interlude {
+  position: relative; max-width: none; min-height: 92vh; padding: 80px 24px; overflow: hidden; isolation: isolate;
+}
+.interlude canvas.scene {
+  position: absolute; inset: 0; width: 100%; height: 100%; z-index: -1; opacity: 0;
+  transition: opacity 1.6s ease;
+  -webkit-mask-image: linear-gradient(180deg, transparent 0%, #000 20%, #000 90%, transparent 100%);
+          mask-image: linear-gradient(180deg, transparent 0%, #000 20%, #000 90%, transparent 100%);
+}
+.interlude.in canvas.scene { opacity: 0.9; }
+.il-inner {
+  max-width: 900px; display: flex; flex-direction: column; align-items: center; margin-top: -8vh;
+  text-shadow: 0 2px 24px rgba(0,0,0,0.85), 0 0 2px rgba(0,0,0,0.6);
+}
+
+/* ---------- toggles ---------- */
+#scenario-toggles, #map-scenarios, #cost-toggles { display: flex; flex-wrap: wrap; gap: 10px; margin: 8px 0 12px; }
+.toggle, #map-scenarios .toggle {
+  margin: 0; padding: 8px 16px 8px 14px; font-size: 13.5px; font-weight: 600; letter-spacing: 0.01em;
+  border: 1px solid color-mix(in srgb, var(--c) 55%, transparent);
+  background: color-mix(in srgb, var(--c) 8%, transparent); color: var(--c);
+  display: inline-flex; align-items: center; gap: 8px; line-height: 1.2;
+  transition: background 0.25s, color 0.25s, box-shadow 0.25s, transform 0.15s;
+}
+.toggle::before {
+  content: ""; width: 9px; height: 9px; border-radius: 50%; border: 1.5px solid var(--c); background: transparent;
+  transition: background 0.25s, box-shadow 0.25s; flex: none;
+}
+.toggle:hover { transform: translateY(-1px); background: color-mix(in srgb, var(--c) 16%, transparent); }
+.toggle.on, #map-scenarios .toggle.on { background: var(--c); color: #0c0f14; border-color: var(--c); box-shadow: 0 0 22px color-mix(in srgb, var(--c) 45%, transparent); }
+.toggle.on::before { background: #0c0f14; border-color: #0c0f14; }
+
+/* ---------- segmented control (globe / flat map) ---------- */
+.seg-group { border: 1px solid #343c48; border-radius: 999px; padding: 3px; background: var(--card); gap: 2px; }
+.seg { border-radius: 999px; padding: 7px 16px; font-weight: 600; transition: background 0.25s, color 0.25s; }
+.seg + .seg { border-left: none; }
+.seg.on { background: var(--ink); color: #0c0f14; }
+
+/* ---------- control bars ---------- */
+.map-controls {
+  gap: 14px 22px; padding: 14px 18px; margin: 18px 0 8px;
+  background: rgba(22, 27, 35, 0.7); border: 1px solid var(--line); border-radius: 16px;
+}
+.map-controls #map-scenarios { margin: 0; }
+.slider-row {
+  gap: 18px; padding: 14px 18px; margin: 18px 0 10px; max-width: 620px;
+  background: rgba(22, 27, 35, 0.7); border: 1px solid var(--line); border-radius: 16px;
+}
+.slider-row label strong, .year-label strong {
+  display: inline-block; min-width: 3.6em; font-family: var(--serif); font-size: 20px; color: #fff; margin-left: 4px;
+}
+.fork-tools { gap: 8px 12px; margin: 0 0 4px; }
+
+/* ---------- range sliders ---------- */
+input[type="range"] {
+  -webkit-appearance: none; appearance: none; background: transparent; height: 28px; cursor: pointer;
+  --fill: 50%;
+}
+input[type="range"]::-webkit-slider-runnable-track {
+  height: 6px; border-radius: 999px;
+  background: linear-gradient(90deg, #45c47a, #fdae61 45%, #f46d43 70%, #ff4d64);
+  box-shadow: inset 0 0 0 1px rgba(255,255,255,0.06);
+}
+input[type="range"]::-moz-range-track { height: 6px; border-radius: 999px; background: linear-gradient(90deg, #45c47a, #fdae61 45%, #f46d43 70%, #ff4d64); }
+input[type="range"]::-webkit-slider-thumb {
+  -webkit-appearance: none; width: 22px; height: 22px; margin-top: -8px; border-radius: 50%;
+  background: #fff; border: 4px solid #0c0f14; box-shadow: 0 0 0 2px #fff, 0 4px 14px rgba(0,0,0,0.5), 0 0 18px rgba(255,107,74,0.5);
+  transition: transform 0.15s;
+}
+input[type="range"]::-moz-range-thumb {
+  width: 16px; height: 16px; border-radius: 50%; background: #fff; border: 4px solid #0c0f14;
+  box-shadow: 0 0 0 2px #fff, 0 4px 14px rgba(0,0,0,0.5);
+}
+input[type="range"]:active::-webkit-slider-thumb { transform: scale(1.15); }
+#map-year { width: min(260px, 100%); }
+.guess-row input { height: 34px; }
+
+/* ---------- selects + ghost buttons ---------- */
+select {
+  -webkit-appearance: none; appearance: none; padding: 8px 36px 8px 14px; border-radius: 10px; cursor: pointer;
+  background: var(--card) url("data:image/svg+xml;utf8,<svg xmlns='http://www.w3.org/2000/svg' width='12' height='8'><path d='M1 1l5 5 5-5' fill='none' stroke='%23c9ccd2' stroke-width='1.6'/></svg>") no-repeat right 13px center;
+  transition: border-color 0.2s;
+}
+select:hover { border-color: #4a5462; }
+.fork-tools select { padding: 6px 32px 6px 12px; font-size: 13px; }
+.btn-ghost {
+  border-radius: 999px; padding: 8px 16px; font-weight: 600; font-size: 13.5px; transition: all 0.2s;
+}
+.btn-ghost:hover { border-color: var(--accent); color: #fff; background: rgba(255,107,74,0.08); }
+.btn { padding: 13px 26px; letter-spacing: 0.01em; }
+.pick { padding: 5px 12px; }
+
+@media (max-width: 880px) {
+  .hero { padding: 90px 20px 130px; }
+  .scene-label { left: 20px; right: auto; bottom: 96px; }
+  .scene-label span { text-align: left; }
+  .scroll-cue { bottom: 22px; }
+  .hero-scenes::after { background: linear-gradient(180deg, rgba(12,15,20,0.55), rgba(12,15,20,0.85) 40%, rgba(12,15,20,0.5)); }
+  .interlude { min-height: 75vh; }
+  .toggle { padding: 7px 12px 7px 11px; font-size: 12.5px; }
+  #scenario-toggles { gap: 7px; }
+  .map-controls, .slider-row { padding: 12px 14px; }
+}
+@media (prefers-reduced-motion: reduce) {
+  .hero-scenes canvas:first-child { opacity: 0.75; }
+  .interlude canvas.scene { opacity: 0.9; transition: none; }
+}
+
+.year-group { display: inline-flex; align-items: center; gap: 12px; }
+.year-label, .slider-row label { white-space: nowrap; }

@@ -7,12 +7,19 @@
   <link rel="preconnect" href="https://fonts.googleapis.com">
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
   <link href="https://fonts.googleapis.com/css2?family=Fraunces:opsz,wght@9..144,500;9..144,700&family=Inter:wght@400;500;600;700&display=swap" rel="stylesheet">
-  <link rel="stylesheet" href="style.css?v=11">
+  <link rel="stylesheet" href="style.css?v=12">
 </head>
 <body>
 
   <!-- ============ HERO ============ -->
   <header class="hero">
+    <div class="hero-scenes" aria-hidden="true">
+      <canvas class="scene" data-scene="fire"></canvas>
+      <canvas class="scene" data-scene="flood"></canvas>
+      <canvas class="scene" data-scene="forest"></canvas>
+      <canvas class="scene" data-scene="ice"></canvas>
+      <canvas class="scene" data-scene="heat"></canvas>
+    </div>
     <div class="hero-inner">
       <p class="kicker">DSC 106 Final Project · CMIP6 climate projections</p>
       <h1>Forks in the<br><span class="warm">Forecast</span></h1>
@@ -24,6 +31,7 @@
       </p>
       <p class="byline">Chaylen Nguyen-Tran, Jeffrey Kang, Peter Little, Jayleen Shang</p>
     </div>
+    <p class="scene-label" aria-hidden="true"><span>Wildfire</span><span>Flooding</span><span>Forests</span><span>Melting ice</span><span>Heat and drought</span></p>
     <a class="scroll-cue" href="#guess">Scroll to begin <span class="line" aria-hidden="true"></span></a>
   </header>
 
@@ -60,8 +68,11 @@
 
     
     <section class="interlude fade">
+      <canvas class="scene" data-scene="heat" aria-hidden="true"></canvas>
+      <div class="il-inner">
       <p class="il-line">Your guess was for one place.</p>
       <p class="il-line">But warming doesn't land <em>evenly</em>. Some regions heat up far faster than others.</p>
+    </div>
     </section>
 
     <!-- ============ 01 MAP ============ -->
@@ -75,8 +86,10 @@
       <div class="map-controls">
         <span class="seg-group" id="map-view"></span>
         <span id="map-scenarios"></span>
-        <label class="year-label" for="map-year">Year <strong id="map-year-value">2100</strong></label>
-        <input type="range" id="map-year" min="2015" max="2100" step="5" value="2100">
+        <span class="year-group">
+          <label class="year-label" for="map-year">Year <strong id="map-year-value">2100</strong></label>
+          <input type="range" id="map-year" min="2015" max="2100" step="5" value="2100">
+        </span>
       </div>
       <div id="map" class="chart"></div>
       <p class="map-hint" id="map-hint"></p>
@@ -85,6 +98,8 @@
 
     
     <section class="interlude fade">
+      <canvas class="scene" data-scene="forest" aria-hidden="true"></canvas>
+      <div class="il-inner">
       <svg class="fork-art" viewBox="0 0 200 170" aria-hidden="true">
         <path class="trunk" pathLength="1" d="M100 4 V78"/>
         <path class="b-lo glow-lo" pathLength="1" d="M100 78 C100 118 58 128 32 160"/>
@@ -94,6 +109,7 @@
       <p class="il-line">Every region shares the same past.</p>
       <p class="il-line">Let's follow <span class="region-name"></span> to the year the paths split.</p>
       <p class="il-line sub">Keep scrolling. The chart builds as you go.</p>
+    </div>
     </section>
 
     <!-- ============ 02-06 SCROLLYTELLING: THE FORK ============ -->
@@ -170,8 +186,11 @@
 
     
     <section class="interlude fade">
+      <canvas class="scene" data-scene="ice" aria-hidden="true"></canvas>
+      <div class="il-inner">
       <p class="il-line">A few tenths of a degree sounds small.</p>
       <p class="il-line">On a calendar, it can mean <em>decades</em>.</p>
+    </div>
     </section>
 
     <!-- ============ 07 THRESHOLDS ============ -->
@@ -193,8 +212,11 @@
 
     
     <section class="interlude fade">
+      <canvas class="scene" data-scene="flood" aria-hidden="true"></canvas>
+      <div class="il-inner">
       <p class="il-line">Now zoom out to all 46 regions.</p>
       <p class="il-line">The stakes are not the same everywhere.</p>
+    </div>
     </section>
 
     <!-- ============ BY THE NUMBERS ============ -->
@@ -206,7 +228,10 @@
 
     
     <section class="interlude fade">
+      <canvas class="scene" data-scene="fire" aria-hidden="true"></canvas>
+      <div class="il-inner">
       <p class="il-line">So where does the choice matter most?</p>
+    </div>
     </section>
 
     <!-- ============ 08 THE CHOICE ============ -->
@@ -224,6 +249,8 @@
 
     
     <section class="interlude fade">
+      <canvas class="scene" data-scene="split" aria-hidden="true"></canvas>
+      <div class="il-inner">
       <svg class="fork-art" viewBox="0 0 200 170" aria-hidden="true">
         <path class="trunk" pathLength="1" d="M100 4 V78"/>
         <path class="b-lo glow-lo" pathLength="1" d="M100 78 C100 118 58 128 32 160"/>
@@ -232,6 +259,7 @@
       </svg>
       <p class="il-line">Same past.</p>
       <p class="il-line"><span class="lo">Very</span> <span class="hi">different</span> futures.</p>
+    </div>
     </section>
 
     <!-- ============ TAKEAWAY ============ -->
@@ -285,6 +313,6 @@
   <div id="tooltip"></div>
 
   <script src="https://cdn.jsdelivr.net/npm/d3@7.9.0"></script>
-  <script src="main.js?v=11"></script>
+  <script src="main.js?v=12"></script>
 </body>
 </html>

@@ -959,3 +959,228 @@ function buildCost(regions, late) {
   }
   return { update, reveal };
 }
+
+// ---------- animated climate scenes behind the text-only sections ----------
+// Plain canvas drawing (no plotting library). Each scene only animates while it is on screen.
+(function () {
+  const TAU = Math.PI * 2;
+  const rand = (a, b) => a + Math.random() * (b - a);
+
+  // ---- individual scenes: make(w, h) returns draw(ctx, t, w, h) ----
+  const scenes = {
+    fire(w, h) {
+      const embers = d3.range(Math.round(w / 9)).map(() => newEmber(true));
+      function newEmber(anywhere) {
+        return { x: rand(0, w), y: anywhere ? rand(h * 0.2, h) : h + rand(0, 40), r: rand(0.8, 2.6),
+          vy: rand(25, 70), sway: rand(0.5, 2), ph: rand(0, TAU), hue: rand(14, 42) };
+      }
+      return (c, t, dt) => {
+        const g = c.createRadialGradient(w * 0.5, h * 1.15, 10, w * 0.5, h * 1.15, h * 1.1);
+        g.addColorStop(0, "rgba(255,120,40,0.55)"); g.addColorStop(0.45, "rgba(200,40,30,0.22)"); g.addColorStop(1, "rgba(0,0,0,0)");
+        c.fillStyle = g; c.fillRect(0, 0, w, h);
+        // three layers of flame tongues
+        [[0.30, "rgba(150,20,30,0.55)", 1.0], [0.22, "rgba(235,80,35,0.55)", 1.5], [0.14, "rgba(255,170,70,0.6)", 2.1]].forEach(([hh, col, sp], k) => {
+          c.beginPath(); c.moveTo(0, h);
+          for (let x = 0; x <= w; x += 8) {
+            const n = Math.sin(x * 0.018 + t * sp + k) * 0.5 + Math.sin(x * 0.047 - t * sp * 1.7) * 0.35 + Math.sin(x * 0.11 + t * 3.1 + k * 2) * 0.15;
+            c.lineTo(x, h - h * hh * (0.55 + 0.45 * Math.abs(n)));
+          }
+          c.lineTo(w, h); c.closePath(); c.fillStyle = col; c.fill();
+        });
+        c.globalCompositeOperation = "lighter";
+        embers.forEach((e, i) => {
+          e.y -= e.vy * dt; e.x += Math.sin(t * e.sway + e.ph) * 0.6;
+          if (e.y < -10) embers[i] = newEmber(false);
+          const a = 0.35 + 0.45 * Math.abs(Math.sin(t * 4 + e.ph));
+          c.fillStyle = `hsla(${e.hue},100%,62%,${a * Math.min(1, e.y / (h * 0.5))})`;
+          c.beginPath(); c.arc(e.x, e.y, e.r, 0, TAU); c.fill();
+        });
+        c.globalCompositeOperation = "source-over";
+      };
+    },
+
+    flood(w, h) {
+      const drops = d3.range(Math.round(w / 6)).map(() => ({ x: rand(0, w * 1.2), y: rand(-h, h), l: rand(10, 24), v: rand(500, 800) }));
+      return (c, t, dt) => {
+        const g = c.createLinearGradient(0, 0, 0, h);
+        g.addColorStop(0, "rgba(40,70,110,0.25)"); g.addColorStop(1, "rgba(20,60,110,0.45)");
+        c.fillStyle = g; c.fillRect(0, 0, w, h);
+        c.strokeStyle = "rgba(170,200,240,0.35)"; c.lineWidth = 1; c.beginPath();
+        drops.forEach(d => {
+          d.y += d.v * dt; d.x -= d.v * dt * 0.18;
+          if (d.y > h) { d.y = rand(-60, 0); d.x = rand(0, w * 1.2); }
+          c.moveTo(d.x, d.y); c.lineTo(d.x + d.l * 0.18, d.y - d.l);
+        });
+        c.stroke();
+        const level = 0.24 + 0.04 * Math.sin(t * 0.25);   // water slowly rising and falling
+        [["rgba(40,110,170,0.45)", 0, 1], ["rgba(60,140,200,0.4)", 1.3, 1.4], ["rgba(120,190,230,0.35)", 2.6, 1.9]].forEach(([col, ph, sp], k) => {
+          c.beginPath(); c.moveTo(0, h);
+          for (let x = 0; x <= w; x += 6)
+            c.lineTo(x, h - h * (level - k * 0.05) + Math.sin(x * 0.012 + t * sp + ph) * 10 + Math.sin(x * 0.031 - t * sp) * 5);
+          c.lineTo(w, h); c.closePath(); c.fillStyle = col; c.fill();
+        });
+      };
+    },
+
+    forest(w, h) {
+      const layers = [0.55, 0.75, 1].map((depth, k) => d3.range(Math.round(w / (60 - k * 14))).map(() => ({
+        x: rand(-30, w + 30), hgt: h * rand(0.22, 0.42) * depth, wd: rand(26, 46) * depth, ph: rand(0, TAU)
+      })).sort((a, b) => a.x - b.x));
+      const cols = ["rgba(60,130,95,0.55)", "rgba(40,105,75,0.8)", "rgba(20,62,45,1)"];
+      const flies = d3.range(40).map(() => ({ x: rand(0, w), y: rand(h * 0.35, h), ph: rand(0, TAU), s: rand(0.3, 0.9) }));
+      return (c, t) => {
+        const g = c.createLinearGradient(0, 0, 0, h);
+        g.addColorStop(0, "rgba(20,50,45,0.15)"); g.addColorStop(1, "rgba(40,110,80,0.35)");
+        c.fillStyle = g; c.fillRect(0, 0, w, h);
+        layers.forEach((trees, k) => {
+          c.fillStyle = cols[k];
+          const base = h * 0.95 - k * 6;
+          trees.forEach(tr => {
+            const sway = Math.sin(t * 0.8 + tr.ph) * 3 * (k + 1) / 3;
+            c.beginPath();
+            for (let tier = 0; tier < 3; tier++) {   // a pine is three stacked triangles
+              const y0 = base - tr.hgt * (tier * 0.28), y1 = base - tr.hgt * (0.45 + tier * 0.28), half = tr.wd * (1 - tier * 0.25) / 2;
+              c.moveTo(tr.x - half, y0); c.lineTo(tr.x + sway * (tier + 1) / 3, y1); c.lineTo(tr.x + half, y0);
+            }
+            c.fill();
+          });
+        });
+        c.globalCompositeOperation = "lighter";
+        flies.forEach(f => {
+          const x = f.x + Math.sin(t * f.s + f.ph) * 30, y = f.y + Math.cos(t * f.s * 1.3 + f.ph) * 20;
+          const a = 0.25 + 0.5 * Math.max(0, Math.sin(t * 1.5 + f.ph));
+          c.fillStyle = `rgba(190,255,150,${a})`; c.beginPath(); c.arc(x, y, 1.8, 0, TAU); c.fill();
+        });
+        c.globalCompositeOperation = "source-over";
+      };
+    },
+
+    ice(w, h) {
+      const flakes = d3.range(Math.round(w / 8)).map(() => ({ x: rand(0, w), y: rand(0, h), r: rand(0.6, 2.2), v: rand(18, 45), ph: rand(0, TAU) }));
+      // jagged ice shelf, generated once
+      const shelf = [];
+      for (let x = -10; x <= w + 20; x += rand(20, 60)) shelf.push([x, h * rand(0.68, 0.78)]);
+      return (c, t, dt) => {
+        const g = c.createLinearGradient(0, 0, 0, h);
+        g.addColorStop(0, "rgba(90,150,200,0.12)"); g.addColorStop(1, "rgba(120,190,230,0.3)");
+        c.fillStyle = g; c.fillRect(0, 0, w, h);
+        c.beginPath(); c.moveTo(-10, h);
+        shelf.forEach(([x, y]) => c.lineTo(x, y)); c.lineTo(w + 20, h); c.closePath();
+        const sg = c.createLinearGradient(0, h * 0.68, 0, h);
+        sg.addColorStop(0, "rgba(220,240,255,0.55)"); sg.addColorStop(1, "rgba(120,180,220,0.25)");
+        c.fillStyle = sg; c.fill();
+        // meltwater along the bottom
+        c.beginPath(); c.moveTo(0, h);
+        for (let x = 0; x <= w; x += 6) c.lineTo(x, h * 0.9 + Math.sin(x * 0.02 + t) * 4);
+        c.lineTo(w, h); c.closePath(); c.fillStyle = "rgba(40,100,160,0.55)"; c.fill();
+        c.fillStyle = "rgba(235,245,255,0.75)";
+        flakes.forEach(f => {
+          f.y += f.v * dt; f.x += Math.sin(t + f.ph) * 0.3;
+          if (f.y > h) { f.y = -5; f.x = rand(0, w); }
+          c.beginPath(); c.arc(f.x, f.y, f.r, 0, TAU); c.fill();
+        });
+      };
+    },
+
+    heat(w, h) {
+      const cracks = d3.range(Math.round(w / 50)).map(() => {
+        let x = rand(0, w), y = h * rand(0.82, 0.98); const pts = [[x, y]];
+        for (let i = 0; i < 5; i++) { x += rand(-30, 30); y += rand(-14, 10); pts.push([x, y]); }
+        return pts;
+      });
+      const dust = d3.range(60).map(() => ({ x: rand(0, w), y: rand(h * 0.4, h * 0.85), v: rand(10, 35), r: rand(0.6, 1.8) }));
+      return (c, t, dt) => {
+        const sx = w * 0.9, sy = h * 0.2, R = Math.min(w, h) * 0.07;
+        const glow = c.createRadialGradient(sx, sy, R * 0.2, sx, sy, R * 4);
+        glow.addColorStop(0, "rgba(255,200,110,0.55)"); glow.addColorStop(0.3, "rgba(255,130,60,0.18)"); glow.addColorStop(1, "rgba(0,0,0,0)");
+        c.fillStyle = glow; c.fillRect(0, 0, w, h);
+        c.fillStyle = "rgba(255,210,130,0.45)"; c.beginPath(); c.arc(sx, sy, R * (1 + 0.02 * Math.sin(t * 2)), 0, TAU); c.fill();
+        // heat shimmer lines
+        c.strokeStyle = "rgba(255,190,120,0.12)"; c.lineWidth = 2;
+        for (let k = 0; k < 7; k++) {
+          const y0 = h * 0.45 + k * h * 0.05 - ((t * 12) % (h * 0.05));
+          c.beginPath();
+          for (let x = 0; x <= w; x += 10) c.lineTo(x, y0 + Math.sin(x * 0.03 + t * 2 + k) * 3);
+          c.stroke();
+        }
+        const gg = c.createLinearGradient(0, h * 0.8, 0, h);
+        gg.addColorStop(0, "rgba(120,70,40,0.0)"); gg.addColorStop(0.25, "rgba(130,75,40,0.55)"); gg.addColorStop(1, "rgba(90,50,30,0.75)");
+        c.fillStyle = gg; c.fillRect(0, h * 0.8, w, h * 0.2);
+        c.strokeStyle = "rgba(30,15,10,0.7)"; c.lineWidth = 1.2;
+        cracks.forEach(p => { c.beginPath(); p.forEach(([x, y], i) => i ? c.lineTo(x, y) : c.moveTo(x, y)); c.stroke(); });
+        c.fillStyle = "rgba(230,180,130,0.4)";
+        dust.forEach(d => { d.x += d.v * dt; if (d.x > w) d.x = 0; c.beginPath(); c.arc(d.x, d.y + Math.sin(t + d.x * 0.01) * 4, d.r, 0, TAU); c.fill(); });
+      };
+    },
+
+    // left half calm forest, right half wildfire, blended in the middle
+    split(w, h) {
+      const left = scenes.forest(w, h), right = scenes.fire(w, h);
+      return (c, t, dt) => {
+        c.save(); c.beginPath(); c.rect(0, 0, w / 2, h); c.clip(); left(c, t, dt); c.restore();
+        c.save(); c.beginPath(); c.rect(w / 2, 0, w / 2, h); c.clip(); right(c, t, dt); c.restore();
+        const m = c.createLinearGradient(w * 0.4, 0, w * 0.6, 0);
+        m.addColorStop(0, "rgba(12,15,20,0)"); m.addColorStop(0.5, "rgba(12,15,20,0.85)"); m.addColorStop(1, "rgba(12,15,20,0)");
+        c.fillStyle = m; c.fillRect(w * 0.4, 0, w * 0.2, h);
+      };
+    }
+  };
+
+  // ---- one canvas = one running scene ----
+  const live = new Set();
+  function mount(canvas) {
+    const kind = canvas.dataset.scene;
+    const ctx = canvas.getContext("2d");
+    const item = { canvas, ctx, kind, draw: null, w: 0, h: 0, visible: false, active: true };
+    const size = () => {
+      const r = canvas.getBoundingClientRect(), dpr = Math.min(1.5, devicePixelRatio || 1);
+      if (!r.width || !r.height) return;
+      item.w = r.width; item.h = r.height;
+      canvas.width = r.width * dpr; canvas.height = r.height * dpr;
+      ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+      item.draw = scenes[kind](item.w, item.h);
+      if (reduceMotion) { ctx.clearRect(0, 0, item.w, item.h); item.draw(ctx, 2, 0); }
+    };
+    size();
+    new ResizeObserver(size).observe(canvas);
+    if ("IntersectionObserver" in window)
+      new IntersectionObserver(es => es.forEach(e => { item.visible = e.isIntersecting; })).observe(canvas);
+    else item.visible = true;
+    live.add(item);
+    return item;
+  }
+
+  document.querySelectorAll("canvas.scene").forEach(mount);
+
+  // hero: cross-fade through the scenes
+  const heroItems = [...live].filter(i => i.canvas.closest(".hero-scenes"));
+  const labels = [...document.querySelectorAll(".scene-label span")];
+  if (heroItems.length) {
+    let k = 0;
+    const show = i => {
+      heroItems.forEach((it, j) => { it.canvas.classList.toggle("on", j === i); });
+      labels.forEach((el, j) => el.classList.toggle("on", j === i));
+    };
+    heroItems.forEach(it => { it.active = false; });
+    show(0); heroItems[0].active = true;
+    if (!reduceMotion) setInterval(() => {
+      const prev = heroItems[k]; k = (k + 1) % heroItems.length;
+      heroItems[k].active = true; show(k);
+      setTimeout(() => { prev.active = false; }, 1800);   // keep the old one moving while it fades out
+    }, 6500);
+  }
+
+  if (reduceMotion) return;
+  let last = performance.now();
+  function frame(now) {
+    const dt = Math.min(0.05, (now - last) / 1000); last = now;
+    const t = now / 1000;
+    live.forEach(it => {
+      if (!it.visible || !it.active || !it.draw) return;
+      it.ctx.clearRect(0, 0, it.w, it.h);
+      it.draw(it.ctx, t, dt);
+    });
+    requestAnimationFrame(frame);
+  }
+  requestAnimationFrame(frame);
+})();
