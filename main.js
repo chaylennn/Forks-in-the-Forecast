@@ -45,10 +45,10 @@ const regionGroups = [
 ];
 
 const colors = {
-  historical: "#555", ssp126: "#1a9850", ssp245: "#fdae61",
-  ssp370: "#f46d43", ssp585: "#a50026"
+  historical: "#b7bdc6", ssp126: "#45c47a", ssp245: "#fdae61",
+  ssp370: "#f46d43", ssp585: "#ff4d64"
 };
-const textColors = { ...colors, ssp245: "#d4861f" };   // darker orange so text stays readable
+const textColors = { ...colors };   // darker orange so text stays readable
 const names = {
   historical: "Historical", ssp126: "SSP1-2.6 (low emissions)", ssp245: "SSP2-4.5 (middle)",
   ssp370: "SSP3-7.0 (high)", ssp585: "SSP5-8.5 (very high)"
@@ -130,13 +130,12 @@ Promise.all([
   quick.selectAll("button").data(picks).join("button").attr("class", "pick").text(d => d.label)
     .on("click", (e, d) => setRegion(d.region));
 
-  buildHeroStripes(regions, rowsFor);
   const guess = buildGuess(late);
   const map = buildMap(regionGeo, land, rowsFor, r => setRegion(r));
   const fork = buildFork(rowsFor, late, crossing);
   const threshold = buildThreshold(crossing);
   const cost = buildCost(regions, late);
-  buildStats(regions, late);
+  const stats = buildStats(regions, late);
 
   // second region to overlay on the fork chart
   const cmpSel = d3.select("#compare-select");
@@ -180,6 +179,14 @@ Promise.all([
 
   setRegion(state.region);
 
+  // ---- reading progress bar in the sticky picker ----
+  const bar = document.getElementById("progress");
+  const onScroll = () => {
+    const max = document.documentElement.scrollHeight - innerHeight;
+    bar.style.width = `${Math.min(100, 100 * scrollY / Math.max(1, max))}%`;
+  };
+  addEventListener("scroll", onScroll, { passive: true }); onScroll();
+
   // ---- scrollytelling: each step sets the fork chart's stage ----
   const steps = document.querySelectorAll(".step");
   if (!("IntersectionObserver" in window) || reduceMotion) {
@@ -198,7 +205,7 @@ Promise.all([
   }
 
   // ---- fade chapters in and play each chart's first animation ----
-  const charts = { map, threshold, cost };
+  const charts = { map, threshold, cost, stats };
   const fades = document.querySelectorAll(".fade");
   if (!("IntersectionObserver" in window) || reduceMotion) {
     fades.forEach(el => el.classList.add("in"));
@@ -219,39 +226,6 @@ Promise.all([
 
 const ordinal = n => n + (["th", "st", "nd", "rd"][(n % 100 - 20) % 10] || ["th", "st", "nd", "rd"][n % 100] || "th");
 
-// ---------- hero: warming stripes that fork in 2015 ----------
-function buildHeroStripes(regions, rowsFor) {
-  const avg = s => d3.rollups(regions.flatMap(r => rowsFor(r, s)), v => d3.mean(v, d => d.median), d => d.year)
-    .sort((a, b) => a[0] - b[0]);
-  const hist = avg("historical"), low = avg("ssp126"), high = avg("ssp585");
-  const Wd = 1180, H = 150, top = 6, gap = 3;
-  const x = d3.scaleBand().domain(d3.range(1850, 2101)).range([0, Wd]);
-  const color = d3.scaleDiverging(t => d3.interpolateRdBu(1 - t)).domain([-0.6, 0, 6]).clamp(true);
-  const svg = d3.select("#hero-stripes").append("svg").attr("viewBox", [0, 0, Wd, H + 26])
-    .attr("role", "img").attr("aria-label", "Warming stripes from 1850 to 2100, splitting into a low and a very high emissions future in 2015");
-  const half = (H - gap) / 2;
-  const bars = [
-    ...hist.map(([yr, v]) => ({ yr, v, y: top, h: H })),
-    ...low.map(([yr, v]) => ({ yr, v, y: top, h: half })),
-    ...high.map(([yr, v]) => ({ yr, v, y: top + half + gap, h: half }))
-  ];
-  const rects = svg.append("g").selectAll("rect").data(bars).join("rect")
-    .attr("x", d => x(d.yr)).attr("width", x.bandwidth() + 0.6).attr("y", d => d.y).attr("height", d => d.h)
-    .attr("fill", d => color(d.v)).attr("opacity", reduceMotion ? 1 : 0);
-  if (!reduceMotion) rects.transition().delay(d => (d.yr - 1850) * 7).duration(300).attr("opacity", 1);
-
-  // year ticks + the fork marker
-  const ax = svg.append("g").attr("font-size", 12).attr("fill", "#5d636b").attr("font-family", "Inter, sans-serif");
-  [1850, 1900, 1950, 2000, 2050, 2100].forEach(yr => {
-    ax.append("text").attr("x", Math.min(Wd - 2, x(yr))).attr("y", H + top + 18)
-      .attr("text-anchor", yr === 1850 ? "start" : yr === 2100 ? "end" : "middle").text(yr);
-  });
-  svg.append("line").attr("x1", x(2015)).attr("x2", x(2015)).attr("y1", 0).attr("y2", H + top + 4)
-    .attr("stroke", "#1d1f23").attr("stroke-width", 1.5).attr("stroke-dasharray", "3 3");
-  svg.append("text").attr("x", x(2015) + 6).attr("y", H + top + 18).attr("font-size", 12).attr("font-weight", 700)
-    .attr("fill", "#1d1f23").attr("font-family", "Inter, sans-serif").text("2015 · the fork");
-}
-
 // ---------- guess first: reader estimates, then sees the models ----------
 function buildGuess(late) {
   const input = d3.select("#guess-input"), out = d3.select("#guess-value");
@@ -268,17 +242,17 @@ function buildGuess(late) {
   const svg = d3.select("#guess-chart").append("svg").attr("viewBox", [0, 0, Wd, H]);
   const x = d3.scaleLinear().domain([0, 12]).range([m.l, Wd - m.r]);
   svg.append("g").attr("transform", `translate(0,${H - 24})`)
-    .call(d3.axisBottom(x).ticks(12).tickFormat(d => `+${d}°C`)).call(a => a.select(".domain").attr("stroke", "#bbb"))
+    .call(d3.axisBottom(x).ticks(12).tickFormat(d => `+${d}°C`)).call(a => a.select(".domain").attr("stroke", "#4a525e"))
     .selectAll("text").attr("font-size", 11);
-  const range = svg.append("line").attr("y1", H - 80).attr("y2", H - 80).attr("stroke", "#ddd").attr("stroke-width", 6)
+  const range = svg.append("line").attr("y1", H - 80).attr("y2", H - 80).attr("stroke", "#2c333e").attr("stroke-width", 6)
     .attr("stroke-linecap", "round");
   const marks = [
-    { k: "guess", label: "Your guess", color: "#1d1f23", dy: -1 },
+    { k: "guess", label: "Your guess", color: "#ece9e3", dy: -1 },
     { k: "ssp126", label: "Low path", color: colors.ssp126, dy: 1 },
     { k: "ssp585", label: "Very high path", color: colors.ssp585, dy: 1 }
   ];
   const mg = svg.selectAll("g.mark").data(marks).join("g").attr("class", "mark");
-  mg.append("circle").attr("r", d => d.k === "guess" ? 7 : 9).attr("fill", d => d.k === "guess" ? "#fff" : d.color)
+  mg.append("circle").attr("r", d => d.k === "guess" ? 7 : 9).attr("fill", d => d.k === "guess" ? "#161b23" : d.color)
     .attr("stroke", d => d.color).attr("stroke-width", d => d.k === "guess" ? 3 : 2);
   mg.append("text").attr("class", "l1").attr("text-anchor", "middle").attr("font-size", 12).attr("font-weight", 700)
     .attr("fill", d => d.k === "ssp585" ? textColors.ssp585 : d.color);
@@ -307,21 +281,32 @@ function buildGuess(late) {
   return { update: () => { if (revealedGuess) draw(false); } };
 }
 
-// ---------- by the numbers ----------
+// ---------- by the numbers (numbers count up when the cards scroll in) ----------
 function buildStats(regions, late) {
   const hot = d3.greatest(regions, r => late(r, "ssp585"));
   const gapOf = r => late(r, "ssp585") - late(r, "ssp126");
   const big = d3.greatest(regions, gapOf), small = d3.least(regions, gapOf);
   const under3 = s => regions.filter(r => late(r, s) < 3).length;
   const cards = [
-    { num: `${fmt(late(hot, "ssp585"))}°C`, label: `${pretty(hot)} by 2081 to 2100 on the very high path`, sub: "The fastest-warming region in our data" },
-    { num: `${gapOf(big).toFixed(1)}°C`, label: `Difference between the low and very high paths in ${pretty(big)}`, sub: `Compared to ${gapOf(small).toFixed(1)}°C in ${pretty(small)}, the smallest gap` },
-    { num: `${under3("ssp126")} vs ${under3("ssp585")}`, label: "Regions that stay under +3°C on the low path vs the very high path", sub: `Out of ${regions.length} land regions` }
+    { vals: [late(hot, "ssp585")], show: v => `+${v[0].toFixed(1)}°C`,
+      label: `${pretty(hot)} by 2081 to 2100 on the very high path`, sub: "The fastest-warming region in our data" },
+    { vals: [gapOf(big)], show: v => `${v[0].toFixed(1)}°C`,
+      label: `Difference between the low and very high paths in ${pretty(big)}`, sub: `Compared to ${gapOf(small).toFixed(1)}°C in ${pretty(small)}, the smallest gap` },
+    { vals: [under3("ssp126"), under3("ssp585")], show: v => `${Math.round(v[0])} vs ${Math.round(v[1])}`,
+      label: "Regions that stay under +3°C on the low path vs the very high path", sub: `Out of ${regions.length} land regions` }
   ];
   const c = d3.select("#stats").selectAll("div").data(cards).join("div").attr("class", "stat");
-  c.append("p").attr("class", "num").text(d => d.num);
+  const nums = c.append("p").attr("class", "num").text(d => d.show(d.vals));
   c.append("p").attr("class", "label").text(d => d.label);
   c.append("p").attr("class", "sub").text(d => d.sub);
+  let played = false;
+  const reveal = animate => {
+    if (played || !animate) return; played = true;
+    nums.text(d => d.show(d.vals.map(() => 0)))
+      .transition().delay((d, i) => 200 + i * 180).duration(1400).ease(d3.easeCubicOut)
+      .tween("text", function (d) { return t => { this.textContent = d.show(d.vals.map(v => v * t)); }; });
+  };
+  return { reveal };
 }
 // ---------- 0. map / globe of the regions ----------
 function buildMap(regionGeo, land, rowsFor, onPick) {
@@ -346,20 +331,20 @@ function buildMap(regionGeo, land, rowsFor, onPick) {
 
   const defs = svg.append("defs");
   const landClip = defs.append("clipPath").attr("id", "land-clip").append("path");
-  const sphere = svg.append("path").attr("fill", "#eef4f8").attr("stroke", "#c9d6df");
-  const grid = svg.append("path").attr("fill", "none").attr("stroke", "#dfe7ec").attr("stroke-width", 0.6);
-  const landPath = svg.append("path").attr("fill", "#e6e6e6");
+  const sphere = svg.append("path").attr("fill", "#111823").attr("stroke", "#2a3441");
+  const grid = svg.append("path").attr("fill", "none").attr("stroke", "#1b2430").attr("stroke-width", 0.6);
+  const landPath = svg.append("path").attr("fill", "#262d37");
   // regions are drawn only where there is land, so the blocky IPCC boxes don't color the ocean
   const regionG = svg.append("g").attr("clip-path", "url(#land-clip)");
-  const outline = svg.append("path").attr("fill", "none").attr("stroke", "#111").attr("stroke-width", 2.2)
+  const outline = svg.append("path").attr("fill", "none").attr("stroke", "#ffffff").attr("stroke-width", 2.2)
     .style("pointer-events", "none");
 
   const shapes = regionG.selectAll("path").data(regionGeo.features).join("path")
-    .attr("stroke", "#fff").attr("stroke-width", 0.6).style("cursor", "pointer")
+    .attr("stroke", "#161b23").attr("stroke-width", 0.6).style("cursor", "pointer")
     .on("mousemove", (e, f) => {
       const v = valueFor(f.properties.region);
       showTip(e, `<strong>${pretty(f.properties.region)}</strong><br>${names[mapState.scenario]}, ${mapState.year}: ` +
-        (v == null ? "n/a" : `${fmt(v)}°C`) + `<br><span style="color:#888">Click to explore this region</span>`);
+        (v == null ? "n/a" : `${fmt(v)}°C`) + `<br><span style="color:#8f98a3">Click to explore this region</span>`);
     })
     .on("mouseleave", hideTip)
     .on("click", (e, f) => onPick(f.properties.region));
@@ -385,7 +370,7 @@ function buildMap(regionGeo, land, rowsFor, onPick) {
   }
   function recolor(animate) {
     (animate ? shapes.transition().duration(400) : shapes)
-      .attr("fill", f => { const v = valueFor(f.properties.region); return v == null ? "#ccc" : color(v); });
+      .attr("fill", f => { const v = valueFor(f.properties.region); return v == null ? "#39414c" : color(v); });
     d3.select("#map-note").html(`Showing <strong>${names[mapState.scenario]}</strong> in <strong>${mapState.year}</strong>. ` +
       `Click any region to explore it below.`);
   }
@@ -443,7 +428,7 @@ function buildMap(regionGeo, land, rowsFor, onPick) {
 // ---------- 2. the fork: lines + model-range bands ----------
 // dash patterns so the paths can be told apart without relying on color
 const dashes = { historical: null, ssp126: "9 4", ssp245: "4 4", ssp370: "1.5 3", ssp585: null };
-const CMP = "#2463c9";   // color for the second (compare) region
+const CMP = "#5b9bff";   // color for the second (compare) region
 
 function buildFork(rowsFor, late, crossing) {
   const margin = { top: 20, right: 80, bottom: 36, left: 52 };
@@ -461,13 +446,13 @@ function buildFork(rowsFor, late, crossing) {
   const forkDefs = d3.select(g.node().ownerSVGElement).append("defs");
   forkDefs.append("marker").attr("id", "fork-arrow").attr("viewBox", "0 0 10 10").attr("refX", 9).attr("refY", 5)
     .attr("markerWidth", 7).attr("markerHeight", 7).attr("orient", "auto")
-    .append("path").attr("d", "M0,0 L10,5 L0,10 z").attr("fill", "#555");
+    .append("path").attr("d", "M0,0 L10,5 L0,10 z").attr("fill", "#b7bdc6");
   const clipRect = forkDefs.append("clipPath").attr("id", "fork-clip")
     .append("rect").attr("x", 0).attr("y", -20).attr("height", h + 40).attr("width", w);
   const plot = g.append("g").attr("clip-path", "url(#fork-clip)");
   const split = plot.append("g");
-  split.append("line").attr("y1", 0).attr("y2", h).attr("stroke", "#999").attr("stroke-dasharray", "4 4");
-  split.append("text").attr("x", 5).attr("y", 12).attr("font-size", 12).attr("fill", "#666").text("Paths split");
+  split.append("line").attr("y1", 0).attr("y2", h).attr("stroke", "#5d6672").attr("stroke-dasharray", "4 4");
+  split.append("text").attr("x", 5).attr("y", 12).attr("font-size", 12).attr("fill", "#8f98a3").text("Paths split");
   const dataG = plot.append("g");
   const cmpG = plot.append("g");                 // second region (compare)
   const crossG = plot.append("g");               // +2°C crossing markers
@@ -491,7 +476,7 @@ function buildFork(rowsFor, late, crossing) {
     });
 
   // ---- hover marks + brush (drag to zoom, click to focus a path) ----
-  const hoverLine = g.append("line").attr("y1", 0).attr("y2", h).attr("stroke", "#333")
+  const hoverLine = g.append("line").attr("y1", 0).attr("y2", h).attr("stroke", "#d5d9de")
     .style("pointer-events", "none").style("display", "none");
   const marks = g.append("g").style("pointer-events", "none");
   const brush = d3.brushX().extent([[0, 0], [w, h]]).on("end", brushed);
@@ -510,15 +495,15 @@ function buildFork(rowsFor, late, crossing) {
     marks.style("display", null);
     marks.selectAll("circle").data(rows, d => d.scenario).join("circle")
       .attr("cx", x(year)).attr("cy", d => y(d.median)).attr("r", 5)
-      .attr("fill", d => colors[d.scenario]).attr("stroke", "#fff").attr("stroke-width", 2)
+      .attr("fill", d => colors[d.scenario]).attr("stroke", "#161b23").attr("stroke-width", 2)
       .attr("opacity", d => !focus || d.scenario === focus ? 1 : 0.25);
     const fmtRows = rs => [...rs].sort((a, b) => b.median - a.median)
       .map(d => `<span class="dot" style="background:${colors[d.scenario]}"></span>${names[d.scenario]}: ` +
-        `${fmt(d.median)}°C <span style="color:#888">(${fmt(d.low)} to ${fmt(d.high)})</span>`).join("<br>");
+        `${fmt(d.median)}°C <span style="color:#8f98a3">(${fmt(d.low)} to ${fmt(d.high)})</span>`).join("<br>");
     const cmpRows = cmpSeries.flatMap(s => s[1]).filter(d => d.year === year);
     showTip(e, `<strong>${year} · ${pretty(state.region)}</strong><br>` + fmtRows(rows) +
       (compare && cmpRows.length ? `<br><strong style="color:${CMP}">${pretty(compare)} (blue lines)</strong><br>` + fmtRows(cmpRows) : "") +
-      `<br><span style="color:#888">Click a path for details · drag to zoom</span>`);
+      `<br><span style="color:#8f98a3">Click a path for details · drag to zoom</span>`);
   }
 
   function brushed(e) {
@@ -610,16 +595,16 @@ function buildFork(rowsFor, late, crossing) {
       .attr("stroke-dasharray", d => dashes[d[0]]).call(s => t(s).attr("d", d => line(d[1])));
     cmpG.selectAll(".cmp-label").data(cmpSeries.filter(s => s[0] !== "historical").slice(-1), d => d[0])
       .join("text").attr("class", "cmp-label").attr("font-size", 11).attr("font-weight", 700).attr("fill", CMP)
-      .attr("text-anchor", "end").attr("paint-order", "stroke").attr("stroke", "#fff").attr("stroke-width", 3)
+      .attr("text-anchor", "end").attr("paint-order", "stroke").attr("stroke", "#161b23").attr("stroke-width", 3)
       .text(pretty(compare || ""))
       .call(s => t(s).attr("x", w - 4).attr("y", d => { const r = d[1].find(v => v.year === Math.round(d1)); return r ? y(r.median) - 8 : -99; }));
     d3.select("#fork-legend").style("display", cmpSeries.length ? null : "none").html(cmpSeries.length ?
-      `<span class="sw" style="background:#555"></span><strong>${pretty(state.region)}</strong> (colored lines) ` +
+      `<span class="sw" style="background:#b7bdc6"></span><strong>${pretty(state.region)}</strong> (colored lines) ` +
       `<span class="sw" style="background:${CMP}"></span><strong style="color:${CMP}">${pretty(compare)}</strong> (blue lines)` : "");
 
     const show2 = y.domain()[1] > 2 && y.domain()[0] < 2;
     ref.selectAll("line").data(show2 ? [2] : []).join("line").attr("x1", 0).attr("x2", w)
-      .attr("stroke", "#333").attr("stroke-dasharray", "2 4").attr("opacity", 0.6)
+      .attr("stroke", "#d5d9de").attr("stroke-dasharray", "2 4").attr("opacity", 0.6)
       .call(s => t(s).attr("y1", y(2)).attr("y2", y(2)));
     ref.selectAll("text").data(show2 ? [2] : []).join("text").attr("x", 4).attr("font-size", 11)
       .text("+2°C regional warming").call(s => t(s).attr("y", y(2) - 4));
@@ -633,9 +618,9 @@ function buildFork(rowsFor, late, crossing) {
     marks2.forEach((d, i) => { d.dy = 16 + i * 12; });
     const cm = crossG.selectAll("g.cross").data(marks2, d => d.k).join(enter => {
       const e = enter.append("g").attr("class", "cross");
-      e.append("circle").attr("r", 4.5).attr("stroke", "#fff").attr("stroke-width", 1.5);
+      e.append("circle").attr("r", 4.5).attr("stroke", "#161b23").attr("stroke-width", 1.5);
       e.append("text").attr("text-anchor", "middle").attr("font-size", 10.5).attr("font-weight", 600)
-        .attr("paint-order", "stroke").attr("stroke", "#fff").attr("stroke-width", 3);
+        .attr("paint-order", "stroke").attr("stroke", "#161b23").attr("stroke-width", 3);
       return e;
     });
     cm.select("circle").attr("fill", d => colors[d.k]);
@@ -644,8 +629,8 @@ function buildFork(rowsFor, late, crossing) {
     // title for the dots, to the left of the first one
     const first = marks2[0];
     crossG.selectAll("text.cross-title").data(first ? [first] : []).join("text").attr("class", "cross-title")
-      .attr("text-anchor", "end").attr("font-size", 11).attr("font-weight", 700).attr("fill", "#333")
-      .attr("paint-order", "stroke").attr("stroke", "#fff").attr("stroke-width", 3)
+      .attr("text-anchor", "end").attr("font-size", 11).attr("font-weight", 700).attr("fill", "#d5d9de")
+      .attr("paint-order", "stroke").attr("stroke", "#161b23").attr("stroke-width", 3)
       .text("First year above +2°C →")
       .call(s => t(s).attr("x", d => x(d.yr) - 20).attr("y", y(2) + 18));
 
@@ -655,14 +640,14 @@ function buildFork(rowsFor, late, crossing) {
     const bx = w + 3;
     const br = bracketG.selectAll("g.bracket").data(hasBoth ? [1] : []).join(enter => {
       const e = enter.append("g").attr("class", "bracket");
-      e.append("path").attr("class", "brace").attr("fill", "none").attr("stroke", "#333").attr("stroke-width", 1.2);
-      e.append("path").attr("class", "arrow").attr("fill", "none").attr("stroke", "#555").attr("stroke-width", 1.2)
+      e.append("path").attr("class", "brace").attr("fill", "none").attr("stroke", "#d5d9de").attr("stroke-width", 1.2);
+      e.append("path").attr("class", "arrow").attr("fill", "none").attr("stroke", "#b7bdc6").attr("stroke-width", 1.2)
         .attr("marker-end", "url(#fork-arrow)");
       const box = e.append("g").attr("class", "gap-box").attr("transform", `translate(${w - 250},4)`);
       box.append("rect").attr("width", 236).attr("height", 50).attr("rx", 6)
-        .attr("fill", "#fff").attr("stroke", "#bbb");
+        .attr("fill", "#161b23").attr("stroke", "#4a525e");
       box.append("text").attr("class", "t1").attr("x", 10).attr("y", 21).attr("font-size", 13).attr("font-weight", 700);
-      box.append("text").attr("class", "t2").attr("x", 10).attr("y", 39).attr("font-size", 11.5).attr("fill", "#555")
+      box.append("text").attr("class", "t2").attr("x", 10).attr("y", 39).attr("font-size", 11.5).attr("fill", "#b7bdc6")
         .text("between the low and very high paths");
       return e;
     });
@@ -763,19 +748,19 @@ function buildThreshold(crossing) {
     .call(a => a.select(".domain").remove()).selectAll("text").attr("font-size", 12)
     .attr("fill", k => textColors[k]).attr("font-weight", 600);
   g.selectAll(".row").data(futures).join("line").attr("class", "row")
-    .attr("x1", 0).attr("x2", w).attr("y1", cy).attr("y2", cy).attr("stroke", "#eee");
+    .attr("x1", 0).attr("x2", w).attr("y1", cy).attr("y2", cy).attr("stroke", "#20262f");
   g.append("line").attr("x1", x(2015)).attr("x2", x(2015)).attr("y1", 0).attr("y2", h)
-    .attr("stroke", "#999").attr("stroke-dasharray", "4 4");
-  g.append("line").attr("x1", plotW + 30).attr("x2", plotW + 30).attr("y1", 0).attr("y2", h).attr("stroke", "#ddd");
+    .attr("stroke", "#5d6672").attr("stroke-dasharray", "4 4");
+  g.append("line").attr("x1", plotW + 30).attr("x2", plotW + 30).attr("y1", 0).attr("y2", h).attr("stroke", "#2c333e");
   g.append("text").attr("x", neverX).attr("y", h + 24).attr("text-anchor", "middle")
-    .attr("font-size", 11).attr("fill", "#666").text("not by 2100");
+    .attr("font-size", 11).attr("fill", "#8f98a3").text("not by 2100");
 
   // small legend: dot = median of 7 models, bar = range across models
   const lg = g.append("g").attr("transform", `translate(0,-12)`);
-  lg.append("line").attr("x1", 0).attr("x2", 26).attr("stroke", "#888").attr("stroke-width", 8)
+  lg.append("line").attr("x1", 0).attr("x2", 26).attr("stroke", "#8f98a3").attr("stroke-width", 8)
     .attr("stroke-linecap", "round").attr("opacity", 0.3);
-  lg.append("circle").attr("cx", 13).attr("r", 5).attr("fill", "#888");
-  lg.append("text").attr("x", 34).attr("y", 4).attr("font-size", 11).attr("fill", "#555")
+  lg.append("circle").attr("cx", 13).attr("r", 5).attr("fill", "#8f98a3");
+  lg.append("text").attr("x", 34).attr("y", 4).attr("font-size", 11).attr("fill", "#b7bdc6")
     .text("dot = middle of 7 models · bar = earliest to latest model");
 
   const ranges = g.append("g"), dots = g.append("g");
@@ -800,7 +785,7 @@ function buildThreshold(crossing) {
       .attr("y1", d => cy(d.k)).attr("y2", d => cy(d.k));
     const sel = dots.selectAll("g.dot").data(rows, d => d.k).join(enter => {
       const e = enter.append("g").attr("class", "dot");
-      e.append("circle").attr("r", 8).attr("stroke", "#fff").attr("stroke-width", 2);
+      e.append("circle").attr("r", 8).attr("stroke", "#161b23").attr("stroke-width", 2);
       e.append("text").attr("font-size", 12).attr("font-weight", 600).attr("dy", -13).attr("text-anchor", "middle");
       return e;
     });
@@ -817,8 +802,8 @@ function buildThreshold(crossing) {
         `${d.early} to ${d.late == null ? "not by 2100" : d.late}`}`;
     sel.on("mousemove", (e, d) => showTip(e, tip(d))).on("mouseleave", hideTip);
     rs.on("mousemove", (e, d) => showTip(e, tip(d))).on("mouseleave", hideTip);
-    sel.select("circle").attr("fill", d => d.year == null ? "#fff" : colors[d.k])
-      .attr("stroke", d => d.year == null ? colors[d.k] : "#fff");
+    sel.select("circle").attr("fill", d => d.year == null ? "#161b23" : colors[d.k])
+      .attr("stroke", d => d.year == null ? colors[d.k] : "#161b23");
     sel.select("text").attr("fill", d => textColors[d.k]).text(d => d.year == null ? "" : d.year);
 
     const lo = rows[0], hi = rows[3];
@@ -911,45 +896,45 @@ function buildCost(regions, late) {
 
     g.append("g").attr("transform", `translate(0,${h})`).call(d3.axisBottom(x).tickFormat(d => `+${d}°C`));
     g.append("g").selectAll("line").data(x.ticks()).join("line")
-      .attr("x1", d => x(d)).attr("x2", d => x(d)).attr("y1", 0).attr("y2", h).attr("stroke", "#f0f0f0");
+      .attr("x1", d => x(d)).attr("x2", d => x(d)).attr("y1", 0).attr("y2", h).attr("stroke", "#1f252e");
     g.append("text").attr("x", w / 2).attr("y", h + 32).attr("text-anchor", "middle").attr("font-size", 12)
-      .attr("fill", "#555").text("Average warming in 2081-2100 vs 1850-1900");
+      .attr("fill", "#b7bdc6").text("Average warming in 2081-2100 vs 1850-1900");
 
     const lg = g.append("g").attr("transform", "translate(0,-22)");
     ks.forEach((k, i) => {
       lg.append("circle").attr("cx", i * 120 + 6).attr("r", 6).attr("fill", colors[k]);
       lg.append("text").attr("x", i * 120 + 16).attr("y", 4).attr("font-size", 12).text(shortNames[k] + " path");
     });
-    lg.append("text").attr("x", w + 10).attr("y", 4).attr("font-size", 11).attr("fill", "#666").text(multi ? "spread" : "warming");
+    lg.append("text").attr("x", w + 10).attr("y", 4).attr("font-size", 11).attr("fill", "#8f98a3").text(multi ? "spread" : "warming");
 
     const row = g.selectAll(".row").data(rows).join("g").attr("class", "row")
       .attr("transform", (d, i) => `translate(0,${ypos(i)})`);
     row.filter(d => d.sep).append("text").attr("x", -10).attr("text-anchor", "end").attr("dy", 4)
-      .attr("font-size", 14).attr("fill", "#999").text("···");
+      .attr("font-size", 14).attr("fill", "#5d6672").text("···");
 
     const real = row.filter(d => !d.sep);
     const isMine = d => d.region === state.region;
     const lo = d => d3.min(ks, k => d.v[k]), hi = d => d3.max(ks, k => d.v[k]);
     real.append("rect").attr("x", -margin.left).attr("y", -rowH / 2).attr("width", w + margin.left + margin.right)
-      .attr("height", rowH).attr("fill", d => isMine(d) ? "#fbeaec" : "transparent")
+      .attr("height", rowH).attr("fill", d => isMine(d) ? "rgba(255,77,100,0.14)" : "transparent")
       .on("mousemove", (e, d) => showTip(e, `<strong>${pretty(d.region)}</strong><br>` + futures.map(k =>
         `<span class="dot" style="background:${colors[k]};opacity:${shown.has(k) ? 1 : 0.35}"></span>` +
         `${names[k]}: ${fmt(d.v[k])}°C`).join("<br>")))
       .on("mouseleave", hideTip);
     real.append("text").attr("x", -10).attr("dy", 4).attr("text-anchor", "end").attr("font-size", font)
-      .attr("font-weight", d => isMine(d) ? 700 : 400).attr("fill", d => isMine(d) ? "#a50026" : "#333")
+      .attr("font-weight", d => isMine(d) ? 700 : 400).attr("fill", d => isMine(d) ? "#ff8a99" : "#d5d9de")
       .text(d => pretty(d.region)).style("pointer-events", "none");
 
     const grow = animate && !revealed.cost;
     const line = real.append("line").attr("x1", d => x(lo(d))).attr("x2", d => grow ? x(lo(d)) : x(hi(d)))
-      .attr("stroke", d => isMine(d) ? "#a50026" : "#bbb").attr("stroke-width", showAll ? 2 : 3)
+      .attr("stroke", d => isMine(d) ? "#ff8a99" : "#4a525e").attr("stroke-width", showAll ? 2 : 3)
       .style("pointer-events", "none");
     const dots = real.selectAll("circle").data((d, i) => ks.map(k => ({ k, val: d.v[k], lo: lo(d), i }))).join("circle")
-      .attr("r", r).attr("fill", d => colors[d.k]).attr("stroke", "#fff").attr("stroke-width", 1)
+      .attr("r", r).attr("fill", d => colors[d.k]).attr("stroke", "#161b23").attr("stroke-width", 1)
       .attr("cx", d => grow ? x(d.lo) : x(d.val)).attr("opacity", d => grow && d.val !== d.lo ? 0 : 1)
       .style("pointer-events", "none");
     const val = real.append("text").attr("x", w + 10).attr("dy", 4).attr("font-size", font)
-      .attr("font-weight", d => isMine(d) ? 700 : 400).attr("fill", d => isMine(d) ? "#a50026" : "#666")
+      .attr("font-weight", d => isMine(d) ? 700 : 400).attr("fill", d => isMine(d) ? "#ff8a99" : "#8f98a3")
       .attr("opacity", grow ? 0 : 1).text(d => multi ? `${spread(d).toFixed(1)}°C` : `${fmt(spread(d))}°C`)
       .style("pointer-events", "none");
 

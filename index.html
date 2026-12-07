@@ -7,7 +7,7 @@
   <link rel="preconnect" href="https://fonts.googleapis.com">
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
   <link href="https://fonts.googleapis.com/css2?family=Fraunces:opsz,wght@9..144,500;9..144,700&family=Inter:wght@400;500;600;700&display=swap" rel="stylesheet">
-  <link rel="stylesheet" href="style.css?v=10">
+  <link rel="stylesheet" href="style.css?v=11">
 </head>
 <body>
 
@@ -15,23 +15,16 @@
   <header class="hero">
     <div class="hero-inner">
       <p class="kicker">DSC 106 Final Project · CMIP6 climate projections</p>
-      <h1>Forks in the<br>Forecast</h1>
+      <h1>Forks in the<br><span class="warm">Forecast</span></h1>
       <p class="deck">How much hotter will your part of the world get, and how much of that is still up to us?</p>
       <p class="hook">
         The last ice age, when thick ice sheets covered much of North America and northern Europe, was only about
-        6°C colder than the late 1800s. By 2100, some places could warm by that much again. Others by just a third of it.
+        <span class="six">6°C</span> colder than the late 1800s. By 2100, some places could warm by that much again. Others by just a third of it.
         What we do now decides which.
       </p>
       <p class="byline">Chaylen Nguyen-Tran, Jeffrey Kang, Peter Little, Jayleen Shang</p>
     </div>
-    <figure class="hero-stripes">
-      <div id="hero-stripes"></div>
-      <figcaption>
-        Each stripe is one year of land warming, averaged over 46 regions. After 2015 the stripes split:
-        <span class="cap-low">top, if emissions are cut quickly</span> · <span class="cap-high">bottom, if fossil fuel use stays very high</span>.
-      </figcaption>
-    </figure>
-    <a class="scroll-cue" href="#guess">Scroll to begin <span aria-hidden="true">↓</span></a>
+    <a class="scroll-cue" href="#guess">Scroll to begin <span class="line" aria-hidden="true"></span></a>
   </header>
 
   <!-- ============ STICKY REGION PICKER ============ -->
@@ -39,6 +32,7 @@
     <label for="region-select">Your region</label>
     <select id="region-select"></select>
     <span class="quick" id="quick-picks"></span>
+    <div class="progress" id="progress"></div>
   </div>
 
   <main>
@@ -64,6 +58,12 @@
       </div>
     </section>
 
+    
+    <section class="interlude fade">
+      <p class="il-line">Your guess was for one place.</p>
+      <p class="il-line">But warming doesn't land <em>evenly</em>. Some regions heat up far faster than others.</p>
+    </section>
+
     <!-- ============ 01 MAP ============ -->
     <section class="chapter fade" data-chart="map">
       <p class="eyebrow">01 · Where in the world</p>
@@ -81,6 +81,19 @@
       <div id="map" class="chart"></div>
       <p class="map-hint" id="map-hint"></p>
       <p class="note" id="map-note"></p>
+    </section>
+
+    
+    <section class="interlude fade">
+      <svg class="fork-art" viewBox="0 0 200 170" aria-hidden="true">
+        <path class="trunk" pathLength="1" d="M100 4 V78"/>
+        <path class="b-lo glow-lo" pathLength="1" d="M100 78 C100 118 58 128 32 160"/>
+        <path class="b-hi glow-hi" pathLength="1" d="M100 78 C100 112 146 112 172 140"/>
+        <circle cx="32" cy="160" r="5" fill="#45c47a"/><circle cx="172" cy="140" r="5" fill="#ff4d64"/>
+      </svg>
+      <p class="il-line">Every region shares the same past.</p>
+      <p class="il-line">Let's follow <span class="region-name"></span> to the year the paths split.</p>
+      <p class="il-line sub">Keep scrolling. The chart builds as you go.</p>
     </section>
 
     <!-- ============ 02-06 SCROLLYTELLING: THE FORK ============ -->
@@ -155,6 +168,12 @@
       </div>
     </section>
 
+    
+    <section class="interlude fade">
+      <p class="il-line">A few tenths of a degree sounds small.</p>
+      <p class="il-line">On a calendar, it can mean <em>decades</em>.</p>
+    </section>
+
     <!-- ============ 07 THRESHOLDS ============ -->
     <section class="chapter fade" data-chart="threshold">
       <p class="eyebrow">07 · Pick a warming level</p>
@@ -172,11 +191,22 @@
       <p class="note" id="threshold-note"></p>
     </section>
 
+    
+    <section class="interlude fade">
+      <p class="il-line">Now zoom out to all 46 regions.</p>
+      <p class="il-line">The stakes are not the same everywhere.</p>
+    </section>
+
     <!-- ============ BY THE NUMBERS ============ -->
-    <section class="chapter fade stats-section">
+    <section class="chapter fade stats-section" data-chart="stats">
       <p class="eyebrow">By the numbers</p>
       <h2>Not every place has the same amount at stake</h2>
       <div class="stats" id="stats"></div>
+    </section>
+
+    
+    <section class="interlude fade">
+      <p class="il-line">So where does the choice matter most?</p>
     </section>
 
     <!-- ============ 08 THE CHOICE ============ -->
@@ -192,24 +222,23 @@
       <div id="cost" class="chart"></div>
     </section>
 
+    
+    <section class="interlude fade">
+      <svg class="fork-art" viewBox="0 0 200 170" aria-hidden="true">
+        <path class="trunk" pathLength="1" d="M100 4 V78"/>
+        <path class="b-lo glow-lo" pathLength="1" d="M100 78 C100 118 58 128 32 160"/>
+        <path class="b-hi glow-hi" pathLength="1" d="M100 78 C100 112 146 112 172 140"/>
+        <circle cx="32" cy="160" r="5" fill="#45c47a"/><circle cx="172" cy="140" r="5" fill="#ff4d64"/>
+      </svg>
+      <p class="il-line">Same past.</p>
+      <p class="il-line"><span class="lo">Very</span> <span class="hi">different</span> futures.</p>
+    </section>
+
     <!-- ============ TAKEAWAY ============ -->
-    <section class="takeaway-section">
+    <section class="takeaway-section fade">
       <p class="eyebrow">Takeaway</p>
       <p class="big-quote">Warming has already started everywhere. <em>How much more</em> is still up to us.</p>
       <p class="takeaway" id="takeaway"></p>
-    </section>
-
-    <!-- ============ VIDEO ============ -->
-    <section class="chapter video-section" id="video">
-      <p class="eyebrow">Watch</p>
-      <h2>Our demo video</h2>
-      <div class="video-wrap">
-        <!-- Paste your YouTube embed here, for example:
-        <iframe src="https://www.youtube.com/embed/VIDEO_ID" title="Forks in the Forecast demo video"
-          allow="accelerometer; autoplay; clipboard-write; encrypted-media; gyroscope; picture-in-picture" allowfullscreen></iframe>
-        and delete the placeholder div below. -->
-        <div class="video-placeholder">Video coming soon</div>
-      </div>
     </section>
 
     <!-- ============ ABOUT / WRITE-UP ============ -->
@@ -256,6 +285,6 @@
   <div id="tooltip"></div>
 
   <script src="https://cdn.jsdelivr.net/npm/d3@7.9.0"></script>
-  <script src="main.js?v=10"></script>
+  <script src="main.js?v=11"></script>
 </body>
 </html>
